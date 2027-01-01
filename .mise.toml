@@ -1,0 +1,7 @@
+[tools]
+bun = "latest"
+pi = "1.12.0" # the version of the @earendil-works packages; .github/update-pi.sh moves them together
+yt-dlp = "latest"
+# Not the registry's mpv, which is conda's, built without Lua: its yt-dlp hook is missing, so URLs and searches cannot play.
+# Linux takes its distribution's.
+"github:mpv-player/mpv" = { version = "latest", os = ["macos"], asset_pattern = "mpv-v*-macos-15-arm.zip", bin_path = "mpv.app/Contents/MacOS", postinstall = "tar xzf \"$MISE_TOOL_INSTALL_PATH/mpv.tar.gz\" -C \"$MISE_TOOL_INSTALL_PATH\" && rm \"$MISE_TOOL_INSTALL_PATH/mpv.tar.gz\"" }

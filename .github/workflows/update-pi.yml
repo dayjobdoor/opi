@@ -1,0 +1,49 @@
+name: update-pi
+on:
+  schedule:
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: update-pi
+jobs:
+  # The new release's code runs here, where nothing can be written to the repository.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      patch: ${{ steps.update.outputs.patch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          install_args: bun
+      - id: update
+        run: |
+          .github/update-pi.sh
+          echo "patch=$(git diff | base64 -w0)" >> "$GITHUB_OUTPUT"
+      - if: steps.update.outputs.patch != ''
+        run: |
+          bun install --frozen-lockfile
+          bun run check
+  push:
+    needs: check
+    if: needs.check.outputs.patch != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A push with this token starts no other workflow; the job above has run the same check.
+      - env:
+          PATCH: ${{ needs.check.outputs.patch }}
+        run: |
+          base64 -d <<< "$PATCH" | git apply
+          version=$(jq -r '.dependencies["@earendil-works/pi-schema"]' package.json)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(deps): pi $version" -m "Out for three days or more, and the check passes with it."
+          git push

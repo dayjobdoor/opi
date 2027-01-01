@@ -1,0 +1,7 @@
+#!/bin/sh
+# pi, with this package loaded. Settings, login, sessions, packages and every argument are pi's own.
+case "$1" in
+  # pi's subcommands have to come first and start no session, so there is nothing to add to them.
+  install|remove|uninstall|update|list|config|auth|mcp) exec pi "$@" ;;
+esac
+exec pi -e "$(dirname "$(dirname "$(realpath "$0")")")" "$@"
