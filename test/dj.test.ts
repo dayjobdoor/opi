@@ -586,9 +586,13 @@ require("node:net").createServer((socket) => {
         await waitFor("the reason", () => skipped.at(-1) === reason);
         skipped.length = 0;
       }
-      // A failure play() reports is not told twice.
+      // A failure play() reports is not told twice, nor as the reason of a file queued after it.
       await expect(mpv.play(url("ytdl-fails"))).rejects.toThrow("HTTP Error 403");
       expect(skipped).toEqual([]);
+      await mpv.enqueue(url("all-broken-list"));
+      await mpv.command("playlist-next");
+      await waitFor("both files of the folder to fail", () => skipped.length === 2);
+      expect(skipped).toEqual(["mpv could not play it: unrecognized file format", "mpv could not play it: no audio"]);
     } finally {
       await mpv.quit();
     }
@@ -630,6 +634,22 @@ require("node:net").createServer((socket) => {
       expect((await run("dj_control", { action: "stop" })).content[0]!.text).toBe("Stopped.");
       expect(await played).toBe("Error: Stopped or replaced before it opened.");
       expect(nowPlaying()).toEqual({ status: "idle" });
+    } finally {
+      await handlers.session_shutdown?.();
+    }
+  });
+
+  test("/dj np names what is being opened while mpv starts, and /dj add alone adds nothing", async () => {
+    const { tools, commands, handlers } = loadDj();
+    const said: string[] = [];
+    const ctx = { cwd: dir, mode: "print", ui: { notify: (message: string) => said.push(message) } };
+    try {
+      await commands.dj!.handler("add", ctx);
+      expect(nowPlaying()).toEqual({ status: "idle" });
+      const played = outcome(tools.dj_play!.execute("id", { query: "http://fake.example/song" }, undefined, undefined, ctx), PAST_START);
+      await commands.dj!.handler("np", ctx);
+      expect(said).toEqual(["Give a song, a URL or a file.", "… http://fake.example/song\nVolume 100"]);
+      await played;
     } finally {
       await handlers.session_shutdown?.();
     }
@@ -744,6 +764,13 @@ describe("Mpv without mpv on PATH", () => {
     await expect(new Mpv().play(target("https://radio.example/live"))).rejects.toThrow(/^mpv is not installed(?!.*cannot run yt-dlp)/);
   });
 
+  test("says it in Japanese to who reads Japanese", () => {
+    const script = `import { Mpv } from ${JSON.stringify(join(import.meta.dir, "../extensions/dj/mpv.ts"))};
+await new Mpv().command("get_property", "pid").catch((error) => console.log(error.message));`;
+    const { stdout } = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env, OPI_LANG: "ja" } });
+    expect(stdout.toString()).toStartWith("mpv が入っていません");
+  });
+
   test("inside a game the music's line says so", async () => {
     const { booth } = loadDj();
     const leave = booth.onChange(() => {});
@@ -849,6 +876,71 @@ describe.skipIf(Bun.which("mpv") === null)("Mpv", () => {
       await mpv.quit();
     }
   });
+
+  test("starts where the folder for temporary files has a name too long for a socket", async () => {
+    const long = join(dir, "x".repeat(100));
+    mkdirSync(long);
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = long;
+    const mpv = new Mpv({ extraArgs: ["--ao=null", "--no-config"] });
+    try {
+      expect(await mpv.command("get_property", "pid")).toBeGreaterThan(0);
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+      await mpv.quit();
+    }
+  }, 60_000);
+
+  test("the player's keys skip and set the volume, and /dj prev goes back", async () => {
+    const home = join(dir, "mpv-keys");
+    mkdirSync(home);
+    writeFileSync(join(home, "mpv.conf"), "ao=null\n");
+    const saved = process.env.MPV_HOME;
+    process.env.MPV_HOME = home;
+    const { commands, tools, handlers } = loadDj();
+    const said: string[] = [];
+    type Panel = { handleInput: (data: string) => void; render: (width: number) => string[] };
+    let panel: Panel | undefined;
+    const ctx = {
+      cwd: dir,
+      mode: "tui",
+      ui: {
+        notify: (message: string) => said.push(message),
+        custom: (make: (...args: unknown[]) => Panel) => new Promise((done) => (panel = make({ requestRender: () => {} }, plainTheme, undefined, done))),
+      },
+    };
+    const shows = (what: string) => waitFor(what, () => panel!.render(120).join("\n").includes(what), 5000);
+    try {
+      await tools.dj_play!.execute("id", { query: "av://lavfi:sine=duration=30" }, undefined, undefined, ctx);
+      await tools.dj_play!.execute("id", { query: "av://lavfi:sine=duration=31", queue: true }, undefined, undefined, ctx);
+      const closed = commands.dj!.handler("", ctx);
+      await waitFor("the panel", () => panel !== undefined);
+      await shows("Queue 1/2");
+      panel!.handleInput("n");
+      await shows("Queue 2/2");
+      panel!.handleInput("n");
+      await shows("This is the last track.");
+      panel!.handleInput("p");
+      await shows("Queue 1/2");
+      panel!.handleInput("+");
+      await shows(" 105 ");
+      panel!.handleInput("-");
+      panel!.handleInput("-");
+      await shows(" 95 ");
+      panel!.handleInput("n");
+      await shows("Queue 2/2");
+      await commands.dj!.handler("prev", ctx);
+      expect(said).toEqual(["Back one track."]);
+      await shows("Queue 1/2");
+      panel!.handleInput("q");
+      await closed;
+    } finally {
+      await handlers.session_shutdown?.();
+      if (saved === undefined) delete process.env.MPV_HOME;
+      else process.env.MPV_HOME = saved;
+    }
+  }, 60_000);
 
   test("concurrent first commands share one mpv", async () => {
     const mpv = new Mpv({ extraArgs: ["--ao=null", "--no-config"] });

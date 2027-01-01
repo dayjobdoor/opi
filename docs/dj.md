@@ -20,7 +20,7 @@ Needs `mpv` 0.33 or newer on the PATH pi runs with, and `yt-dlp` for searches an
 | r | Ask for a genre or station and tune in |
 | q / esc | Close the panel; the music keeps playing |
 
-The panel shows loading and error states, a LIVE badge for radio, and puts the queue beside the track from 100 columns up. Music keeps playing after the panel closes; pi's footer shows it as `♪ title · artist`.
+The panel shows loading and error states, a LIVE badge for radio, and puts the queue beside the track from 100 columns up. Music keeps playing after the panel closes; pi's footer shows it as `♪ title · artist`. It stops with the pi session: when pi quits, and on `/new`, `/resume`, `/fork` and `/reload`.
 
 ## Inside the games
 

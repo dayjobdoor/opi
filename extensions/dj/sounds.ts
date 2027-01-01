@@ -82,8 +82,14 @@ export class Speaker {
   /** Never throws and is never waited for: a game does not stop because a sound could not play. */
   play(sound: Sound, volume: number): void {
     if (this.#broken) return;
-    this.#folder ??= this.#write();
-    const file = join(this.#folder, `${sound}.wav`) as Target;
+    let folder: string;
+    try {
+      folder = this.#folder ?? this.#write();
+    } catch {
+      this.#broken = true;
+      return;
+    }
+    const file = join(folder, `${sound}.wav`) as Target;
     void this.#mpv
       .command("set_property", "volume", volume)
       .then(() => this.#mpv.command("loadfile", file, "replace"))
@@ -91,7 +97,8 @@ export class Speaker {
   }
 
   #write(): string {
-    const folder = mkdtempSync(join(tmpdir(), "opi-sounds-"));
+    // Kept before it is filled, so that quit() removes it even if the disk is full.
+    const folder = (this.#folder = mkdtempSync(join(tmpdir(), "opi-sounds-")));
     for (const sound of SOUNDS) writeFileSync(join(folder, `${sound}.wav`), wav(sound));
     return folder;
   }

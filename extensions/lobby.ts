@@ -16,7 +16,7 @@ export interface LobbyView {
   /** One line per room: the saved game, the best score, what plays. */
   notes: Record<Room, string>;
   /** Loudness of the music over the last moments, 0 to 1, the newest last. */
-  levels: readonly number[];
+  loudness: readonly number[];
   music: string;
 }
 
@@ -38,7 +38,7 @@ const BARS = " ▁▂▃▄▅▆▇█";
 const CARD_ROWS = 7;
 const hasCards = (width: number, rows: number): boolean => width >= CARD * 3 + 4 && rows >= CARD_ROWS;
 
-export function renderLobby({ theme, width, rows, chosen, notes, levels, music }: LobbyView): { lines: string[]; card: (x: number, y: number) => number | undefined } {
+export function renderLobby({ theme, width, rows, chosen, notes, loudness, music }: LobbyView): { lines: string[]; card: (x: number, y: number) => number | undefined } {
   const logo = LOGO.O.map((_, y) =>
     [
       theme.fg("accent", LOGO.O[y]!.replaceAll("#", "█")),
@@ -47,8 +47,8 @@ export function renderLobby({ theme, width, rows, chosen, notes, levels, music }
     ].join("  "),
   );
   const wave = Array.from({ length: Math.min(WAVE, width) }, (_, i, all = Math.min(WAVE, width)) => {
-    const level = levels[levels.length - all + i] ?? 0;
-    return BARS[Math.round(Math.min(1, Math.max(0, level)) * (BARS.length - 1))]!;
+    const loud = loudness[loudness.length - all + i] ?? 0;
+    return BARS[Math.round(Math.min(1, Math.max(0, loud)) * (BARS.length - 1))]!;
   }).join("");
   const header = [
     ...logo,
@@ -111,7 +111,7 @@ const TICK_MS = 100;
 
 export class Lobby implements Component {
   #chosen: number;
-  #levels: number[] = [];
+  #loudness: number[] = [];
   #drawn: ReturnType<typeof renderLobby> | undefined;
   #top = 0;
   readonly #tui: TUI;
@@ -134,16 +134,16 @@ export class Lobby implements Component {
   }
 
   async #listen(): Promise<void> {
-    const level = await this.#booth.loudness();
-    if (level === 0 && this.#levels.every((past) => past === 0)) return;
-    this.#levels = [...this.#levels, level].slice(-WAVE);
+    const loud = await this.#booth.loudness();
+    if (loud === 0 && this.#loudness.every((past) => past === 0)) return;
+    this.#loudness = [...this.#loudness, loud].slice(-WAVE);
     this.#tui.requestRender();
   }
 
   render(width: number): string[] {
     const { rows } = this.#tui.terminal;
     const music = this.#booth.line({ theme: this.#theme, width: Math.min(width, 76) });
-    this.#drawn = renderLobby({ theme: this.#theme, width, rows, chosen: this.#chosen, notes: this.#notes, levels: this.#levels, music });
+    this.#drawn = renderLobby({ theme: this.#theme, width, rows, chosen: this.#chosen, notes: this.#notes, loudness: this.#loudness, music });
     const { lines, top } = fill(this.#drawn.lines, rows);
     this.#top = top;
     return lines;

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { t } from "../i18n.ts";
 
 /** What a stream or a public list calls itself reaches the terminal and the model: no control, bidi or zero-width characters. */
 export const plain = (text: string): string => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ").replace(/\p{Cf}/gu, "").trim();
@@ -74,9 +75,12 @@ export async function searchStations({
       limit: String(limit),
     }).toString();
     const response = await fetcher(url, { headers: { "User-Agent": "opi/1.0 (dayjobdoor)" }, signal: AbortSignal.timeout(10_000) });
-    if (!response.ok) throw new Error(`radio-browser.info answered ${response.status}`);
+    if (!response.ok) throw new Error(t({ en: `radio-browser.info answered ${response.status}`, ja: `radio-browser.info がエラー ${response.status} を返しました` }));
     const result = ApiStations.validate(await response.json());
-    if (!result.ok) throw new Error(`radio-browser.info sent an unexpected answer: ${result.errors[0]?.path} ${result.errors[0]?.message}`);
+    if (!result.ok) {
+      const detail = `${result.errors[0]?.path} ${result.errors[0]?.message}`;
+      throw new Error(t({ en: `radio-browser.info sent an unexpected answer: ${detail}`, ja: `radio-browser.info から想定外の形の応答が届きました: ${detail}` }));
+    }
     const stations = result.value.flatMap((s) => {
       const url = streamTarget(s.url_resolved);
       return s.lastcheckok === 1 && url ? [{ name: plain(s.name), url, country: plain(s.country), codec: plain(s.codec), bitrate: s.bitrate }] : [];

@@ -3,7 +3,7 @@ import { type Component, parseKey, type TUI, truncateToWidth, visibleWidth } fro
 import { t } from "../i18n.ts";
 import { keyHelp, type Paint } from "../ui.ts";
 import type { BoothKey } from "./booth.ts";
-import type { NowPlaying, QueueEntry } from "./mpv.ts";
+import { MAX_VOLUME, type NowPlaying, type QueueEntry } from "./mpv.ts";
 import { describeEntry } from "./sources.ts";
 
 export const SEEK_SECONDS = 10;
@@ -155,7 +155,7 @@ function progressRow(now: { position?: number; duration?: number }, width: numbe
 }
 
 function volumeRow(volume: number, theme: Paint): string {
-  const lit = Math.round((Math.min(volume, 130) / 130) * VOLUME_CELLS);
+  const lit = Math.round((Math.min(volume, MAX_VOLUME) / MAX_VOLUME) * VOLUME_CELLS);
   const loud = volume > 100;
   const meter = theme.fg(loud ? "warning" : "accent", "▮".repeat(lit)) + theme.fg("dim", "▯".repeat(VOLUME_CELLS - lit));
   return `${theme.fg("muted", "vol")} ${meter} ${theme.fg(loud ? "warning" : "text", String(volume))}`;

@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext, ExtensionUIContext, ToolNamespace 
 import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { type AutocompleteItem, truncateToWidth } from "@earendil-works/pi-tui";
 import { Booth, type BoothKey } from "./booth.ts";
-import { Mpv, type NowPlaying, Superseded } from "./mpv.ts";
+import { MAX_VOLUME, Mpv, type NowPlaying, Superseded } from "./mpv.ts";
 import { DjPanel, type PanelAction, type PanelPrompt, SEEK_SECONDS } from "./panel.ts";
 import { describeEntry, resolveTarget, searchStations, type Target } from "./sources.ts";
 import { t } from "../i18n.ts";
@@ -13,7 +13,7 @@ const PlayParams = obj({
 });
 const RadioParams = obj({ query: str({ minLength: 1, description: "Genre or station name" }) });
 const ControlParams = obj({ action: oneOf(["pause", "resume", "toggle", "stop", "next", "previous"]) });
-const VolumeParams = obj({ level: int({ minimum: 0, maximum: 130, description: "100 is unchanged" }) });
+const VolumeParams = obj({ level: int({ minimum: 0, maximum: MAX_VOLUME, description: "100 is unchanged" }) });
 const StatusOutput = obj({
   status: oneOf(["idle", "loading", "playing", "paused"]),
   entry: opt(str({ description: "What is being opened while loading" })),
@@ -22,7 +22,7 @@ const StatusOutput = obj({
   station: opt(str({ description: "Internet radio station" })),
   position: opt(num({ description: "Seconds played" })),
   duration: opt(num({ description: "Seconds; absent for live streams" })),
-  volume: int({ minimum: 0, maximum: 130 }),
+  volume: int({ minimum: 0, maximum: MAX_VOLUME }),
   queue: arr(obj({ entry: str(), current: bool() })),
 });
 
@@ -56,7 +56,7 @@ const SUBCOMMANDS: AutocompleteItem[] = [
   { value: "stop", label: "stop", description: t({ en: "Stop and clear the queue", ja: "停止してキューを空にする" }) },
   { value: "next", label: "next", description: t({ en: "Skip to the next track", ja: "次の曲へ" }) },
   { value: "prev", label: "prev", description: t({ en: "Back to the previous track", ja: "前の曲へ" }) },
-  { value: "vol ", label: "vol", description: t({ en: "Set the volume, 0 to 130", ja: "音量 0〜130" }) },
+  { value: "vol ", label: "vol", description: t({ en: `Set the volume, 0 to ${MAX_VOLUME}`, ja: `音量 0〜${MAX_VOLUME}` }) },
   { value: "np", label: "np", description: t({ en: "Now playing and the queue", ja: "再生中の曲とキュー" }) },
 ];
 
@@ -156,9 +156,9 @@ export function createDj(pi: ExtensionAPI): Dj {
   }
 
   async function setVolume(level: number): Promise<string> {
-    if (!Number.isFinite(level)) throw new Error(t({ en: "Give a volume from 0 to 130.", ja: "音量は 0〜130 で指定してください。" }));
+    if (!Number.isFinite(level)) throw new Error(t({ en: `Give a volume from 0 to ${MAX_VOLUME}.`, ja: `音量は 0〜${MAX_VOLUME} で指定してください。` }));
     if (!mpv.running) return NOTHING_PLAYING();
-    const clamped = Math.min(130, Math.max(0, Math.round(level)));
+    const clamped = Math.min(MAX_VOLUME, Math.max(0, Math.round(level)));
     await mpv.command("set_property", "volume", clamped);
     return t({ en: `Volume ${clamped}.`, ja: `音量 ${clamped}` });
   }
@@ -177,6 +177,8 @@ export function createDj(pi: ExtensionAPI): Dj {
       if (!current) return `  ${i + 1}. ${entry}`;
       return view.status === "loading" ? `… ${i + 1}. ${entry}` : `${view.status === "paused" ? "❚❚" : "▶"} ${i + 1}. ${view.title}`;
     });
+    // mpv has no queue to show until it is up and has taken the file.
+    if (!lines.length && view.entry) lines.push(`… ${view.entry}`);
     return `${lines.join("\n")}\n${t({ en: "Volume", ja: "音量" })} ${view.volume}`;
   }
 
@@ -207,7 +209,7 @@ export function createDj(pi: ExtensionAPI): Dj {
         return (await skip(action)) ? undefined : noTrack(action);
       case "louder":
       case "quieter":
-        // mpv adds and clamps (0 to volume-max, 130), so quick presses do not race on the observed volume.
+        // mpv adds and clamps (0 to volume-max, MAX_VOLUME), so quick presses do not race on the observed volume.
         if (mpv.running) await mpv.command("add", "volume", action === "louder" ? VOLUME_STEP : -VOLUME_STEP);
         return undefined;
       case "back":
@@ -278,6 +280,8 @@ export function createDj(pi: ExtensionAPI): Dj {
               case "np":
                 return status().then(describe);
               case "add":
+                // Unlike a bare /dj, it names no track: opi's own would land in the queue unasked.
+                if (!tail) throw new Error(t({ en: "Give a song, a URL or a file.", ja: "曲名・URL・ファイルのどれかを指定してください。" }));
                 return play({ input: tail, cwd: ctx.cwd, queue: true });
               case "radio":
                 return radio(tail);
@@ -354,7 +358,7 @@ export function createDj(pi: ExtensionAPI): Dj {
       label: "DJ: volume",
       namespace: MUSIC,
       exposure: "deferred",
-      promptSnippet: "Set the background music volume (0-130)",
+      promptSnippet: `Set the background music volume (0-${MAX_VOLUME})`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: "Turn the music playing in the background up or down, by setting its volume.",
       parameters: VolumeParams,

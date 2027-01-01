@@ -4,7 +4,11 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { arr, bool, compile, lit, map, num, obj, opt, type Static, str, union, unknown } from "@earendil-works/pi-schema";
+import { t } from "../i18n.ts";
 import { describeEntry, plain, type Target, trackTitle } from "./sources.ts";
+
+/** mpv's own limit; 100 is as recorded. */
+export const MAX_VOLUME = 130;
 
 /** What is on air. Seconds; `duration` is absent for live streams, `station` only for internet radio. */
 interface Track {
@@ -44,6 +48,7 @@ interface Opening extends Pending<void> {
 }
 
 const LoadReply = compile(obj({ playlist_entry_id: num() }, { open: true }));
+const YtdlResult = compile(obj({ status: opt(num()), stderr: opt(str()), error_string: opt(str()) }, { open: true }));
 
 /** The lines mpv writes on its IPC socket that this client acts on; any other event parses too, as the last member. */
 const IpcMessageSchema = union([
@@ -69,7 +74,12 @@ const IpcMessage = compile(IpcMessageSchema);
 
 // ytdl_hook sets the result of each yt-dlp run here and deletes it right after, so it can only be observed, not read.
 const YTDL_RESULT = "user-data/mpv/ytdl/json-subprocess-result";
-const NO_YTDLP = "yt-dlp, which searches and sites like YouTube need, is not installed or cannot run (macOS: brew install yt-dlp, Debian: apt install yt-dlp)";
+const NO_YTDLP = t({
+  en: "yt-dlp, which searches and sites like YouTube need, is not installed or cannot run (macOS: brew install yt-dlp, Debian: apt install yt-dlp)",
+  ja: "検索や YouTube などのサイトに必要な yt-dlp が、入っていないか動きません (macOS: brew install yt-dlp, Debian: apt install yt-dlp)",
+});
+const EXITED_EARLY = t({ en: "mpv exited while starting", ja: "mpv が起動中に終了しました" });
+const notPlayed = (why = t({ en: "unknown error", ja: "原因不明" })): string => t({ en: `mpv could not play it: ${why}`, ja: `mpv で再生できませんでした: ${why}` });
 const OBSERVED = ["media-title", "pause", "volume", "time-pos", "duration", "metadata", "playlist", YTDL_RESULT] as const;
 
 /** One mpv process driven over its JSON IPC socket; the playlist lives in mpv, so queueing and skipping are mpv's. */
@@ -152,7 +162,7 @@ export class Mpv {
 
   async playlist(): Promise<QueueEntry[]> {
     const answer = Playlist.validate(await this.command("get_property", "playlist"));
-    if (!answer.ok) throw new Error("mpv sent a playlist of an unexpected shape.");
+    if (!answer.ok) throw new Error(t({ en: "mpv sent a playlist of an unexpected shape.", ja: "mpv から想定外の形のキューが届きました。" }));
     return answer.value.map(cleanEntry);
   }
 
@@ -220,14 +230,21 @@ export class Mpv {
 
   async #opened(loaded: Promise<void>, opening: Opening): Promise<void> {
     try {
-      await withTimeout(loaded, this.#openMs, `mpv did not open the stream within ${this.#openMs / 1000} s`);
+      const seconds = this.#openMs / 1000;
+      await withTimeout(loaded, this.#openMs, t({ en: `mpv did not open the stream within ${seconds} s`, ja: `mpv が ${seconds} 秒以内に開けませんでした` }));
     } catch (error) {
       if (error instanceof Superseded) throw error;
       const reason = this.#because((error as Error).message, opening.target);
+      // Told now: a queued file that fails later fails for a reason of its own.
+      this.#ytdlFailure = undefined;
       const noYtdl = !this.#ytdl && /^(ytdl|https?):/.test(opening.target);
       // Out of time, mpv is still at it, and would start playing what was just said to have failed.
       if (error instanceof TimedOut) await this.#giveUp(opening);
-      throw new Error(noYtdl ? `${reason} (this mpv cannot run yt-dlp: it was built without Lua; use one that can, such as Homebrew's)` : reason);
+      const noLua = t({
+        en: "(this mpv cannot run yt-dlp: it was built without Lua; use one that can, such as Homebrew's)",
+        ja: "(この mpv は Lua なしで作られていて yt-dlp を動かせません。Homebrew 版などを使ってください)",
+      });
+      throw new Error(noYtdl ? `${reason} ${noLua}` : reason);
     }
   }
 
@@ -256,7 +273,7 @@ export class Mpv {
       resolve: (data) => {
         const reply = LoadReply.validate(data);
         if (reply.ok) opening.entries = { first: reply.value.playlist_entry_id, last: reply.value.playlist_entry_id };
-        else opening.reject(new Error("this mpv is too old: dj needs 0.33 or newer"));
+        else opening.reject(new Error(t({ en: "this mpv is too old: dj needs 0.33 or newer", ja: "mpv が古すぎます。0.33 以降が必要です" })));
       },
       reject: opening.reject,
     });
@@ -292,7 +309,9 @@ export class Mpv {
     const volume = this.#volume;
     // Per start, not per process: a reload can start a new player before the old one has finished quitting.
     const name = `opi-dj-${crypto.randomUUID().slice(0, 8)}`;
-    const path = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : join(tmpdir(), `${name}.sock`);
+    // A Unix socket's whole path must fit in about 100 bytes, or mpv opens none.
+    const folder = Buffer.byteLength(tmpdir()) > 80 ? "/tmp" : tmpdir();
+    const path = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : join(folder, `${name}.sock`);
     const child = spawn(
       "mpv",
       ["--idle=yes", "--no-video", "--no-terminal", `--input-ipc-server=${path}`, ...this.#extraArgs],
@@ -312,20 +331,27 @@ export class Mpv {
       child.once("error", (error) =>
         reject(
           (error as NodeJS.ErrnoException).code === "ENOENT"
-            ? new Error("mpv is not installed (macOS: brew install mpv, Debian: apt install mpv; YouTube also needs yt-dlp)")
+            ? new Error(
+                t({
+                  en: "mpv is not installed (macOS: brew install mpv, Debian: apt install mpv; YouTube also needs yt-dlp)",
+                  ja: "mpv が入っていません (macOS: brew install mpv, Debian: apt install mpv。YouTube には yt-dlp も必要です)",
+                }),
+              )
             : error,
         ),
       );
     });
     // A stale event from a player that already went away must not tear down its successor.
-    child.once("exit", () => this.#process === child && this.#teardown(new Error("mpv exited")));
+    child.once("exit", () => this.#process === child && this.#teardown(new Error(t({ en: "mpv exited", ja: "mpv が終了しました" }))));
 
     // Normally well under a second; on a very busy machine, or at the first launch after installing mpv, many.
     let socket: Socket;
     try {
       await spawned;
       socket = await connectWithRetry(path, 45_000, () =>
-        child.exitCode !== null ? `with code ${child.exitCode}` : child.signalCode && `on ${child.signalCode}`,
+        child.exitCode !== null
+          ? t({ en: `with code ${child.exitCode}`, ja: `終了コード ${child.exitCode}` })
+          : child.signalCode && t({ en: `on ${child.signalCode}`, ja: `シグナル ${child.signalCode}` }),
       );
     } catch (error) {
       if (this.#process === child) this.#teardown(error as Error);
@@ -333,11 +359,11 @@ export class Mpv {
     }
     if (this.#process !== child) {
       socket.destroy();
-      throw new Error("mpv exited while starting");
+      throw new Error(EXITED_EARLY);
     }
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => this.#receive(chunk));
-    socket.on("close", () => this.#socket === socket && this.#teardown(new Error("mpv closed its IPC socket")));
+    socket.on("close", () => this.#socket === socket && this.#teardown(new Error(t({ en: "mpv closed its IPC socket", ja: "mpv との接続が切れました" }))));
     this.#socket = socket;
     for (const [i, name] of OBSERVED.entries()) socket.write(`${JSON.stringify({ command: ["observe_property", i + 1, name] })}\n`);
     // An album's cover art is no track, and mpv would report it as one that cannot play. Older mpv lack the option.
@@ -351,7 +377,7 @@ export class Mpv {
       () => false,
     );
     // An exit during the request above tore this socket down; handing it out would leave every command unanswered.
-    if (this.#socket !== socket) throw new Error("mpv exited while starting");
+    if (this.#socket !== socket) throw new Error(EXITED_EARLY);
     return socket;
   }
 
@@ -395,17 +421,17 @@ export class Mpv {
     const opening = this.#openingOf(playlist_entry_id);
     if (reason === "error" && !opening) {
       const entry = this.#queue.find(({ id }) => id !== undefined && id === playlist_entry_id);
-      this.#onSkipped(this.#because(`mpv could not play it: ${file_error ?? "unknown error"}`, entry?.filename));
+      this.#onSkipped(this.#because(notPlayed(file_error), entry?.filename));
       this.#ytdlFailure = undefined;
     }
     if (!opening?.entries || playlist_entry_id === undefined) return;
     // mpv goes on to a folder's or playlist's next entry; only the last one failing leaves nothing to play.
     if (reason === "error") {
-      if (playlist_entry_id === opening.entries.last) opening.reject(new Error(`mpv could not play it: ${file_error ?? "unknown error"}`));
+      if (playlist_entry_id === opening.entries.last) opening.reject(new Error(notPlayed(file_error)));
     } else if (reason !== "redirect") opening.reject(new Superseded("stopped before it opened"));
     // A folder, playlist or yt-dlp search: mpv puts its entries in this one's place and may start at any of them.
     else if (first !== undefined) opening.entries = { first, last: first + count - 1 };
-    else opening.reject(new Error("mpv could not play it: the playlist is empty"));
+    else opening.reject(new Error(notPlayed(t({ en: "the playlist is empty", ja: "プレイリストが空です" }))));
   }
 
   /** The play() that waits for this playlist entry, if any. */
@@ -416,14 +442,19 @@ export class Mpv {
 
   #applyProperty(name: string, data: unknown): void {
     if (name === YTDL_RESULT) {
-      const result = data as { status?: number; stderr?: string; error_string?: string } | null;
+      const result = YtdlResult.validate(data);
+      // Also when ytdl_hook deletes it again.
+      if (!result.ok) return;
+      const { status, stderr, error_string } = result.value;
       // mpv's word for a program it could not start.
-      if (result?.error_string === "init") {
+      if (error_string === "init") {
         this.#ytdlFailure = NO_YTDLP;
         this.#ytdlMissing = true;
       }
-      const reason = result?.status ? result.stderr?.split("\n").find((line) => line.startsWith("ERROR:")) : undefined;
-      if (reason) this.#ytdlFailure = `yt-dlp could not open it: ${plain(reason.slice("ERROR:".length).trim())}`;
+      const line = status ? stderr?.split("\n").find((text) => text.startsWith("ERROR:")) : undefined;
+      if (!line) return;
+      const reason = plain(line.slice("ERROR:".length).trim());
+      this.#ytdlFailure = t({ en: `yt-dlp could not open it: ${reason}`, ja: `yt-dlp で開けませんでした: ${reason}` });
       return;
     }
     // time-pos changes many times a second: it is kept for whoever renders progress, not announced.
@@ -493,8 +524,15 @@ async function connectWithRetry(path: string, timeoutMs: number, exited: () => s
       });
     } catch (error) {
       const how = exited();
-      if (how) throw new Error(`mpv exited ${how} before opening its IPC socket (try running mpv in a terminal)`);
-      if (Date.now() > deadline) throw new Error(`mpv did not start within ${timeoutMs / 1000} s`);
+      if (how)
+        throw new Error(
+          t({
+            en: `mpv exited ${how} before opening its IPC socket (try running mpv in a terminal)`,
+            ja: `mpv が IPC ソケットを開く前に終了しました (${how})。端末で mpv を実行して確かめてください`,
+          }),
+        );
+      const seconds = timeoutMs / 1000;
+      if (Date.now() > deadline) throw new Error(t({ en: `mpv did not start within ${seconds} s`, ja: `mpv が ${seconds} 秒以内に起動しませんでした` }));
       await new Promise((r) => setTimeout(r, 50));
     }
   }

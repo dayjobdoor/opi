@@ -141,11 +141,11 @@ export class Booth {
     if (now.status === "idle" && !this.#starting) return truncateToWidth(`${theme.fg("accent", "m")} ${theme.fg("muted", t({ en: "music", ja: "音楽をかける" }))}`, width, "…");
     if (now.status === "idle" || now.status === "loading") return truncateToWidth(theme.fg("muted", `♪ ${t({ en: "opening…", ja: "開いています…" })}`), width, "…");
     const { tempo } = this.#mixed;
-    const title = truncateToWidth([now.title, now.artist ?? now.station].filter(Boolean).join(" · "), Math.max(8, width - 34), "…");
+    const title = truncateToWidth([now.title, now.artist ?? now.station].filter(Boolean).join(" · "), Math.max(8, width - 39), "…");
     const parts = [
       theme.fg(now.status === "paused" ? "warning" : "accent", `${now.status === "paused" ? "❚❚" : "♪"} ${title}`),
       ...(tempo !== 1 ? [theme.fg("success", `×${tempo.toFixed(2)}`)] : []),
-      keys(t({ en: "m pause  <> skip  -+ vol", ja: "m 停止  <> 前後  -+ 音量" })),
+      keys(t({ en: "m pause  <> skip  -+ vol", ja: "m 一時停止  <> 前後  -+ 音量" })),
     ];
     return truncateToWidth(parts.join("  "), width, "…");
   }

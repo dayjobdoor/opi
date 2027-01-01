@@ -59,6 +59,47 @@ test("a game is silent while no music plays", () => {
   expect(played).toEqual(["lock"]);
 });
 
+test("a sound that cannot be written does not stop the game", async () => {
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = join(dir, "missing");
+  const speaker = new Speaker();
+  try {
+    expect(tmpdir()).toBe(join(dir, "missing"));
+    speaker.play("place", 100);
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+    await speaker.quit();
+  }
+});
+
+test("a track plays at the game's tempo, live radio at its own; both are turned down when it is paused", () => {
+  const told: unknown[][] = [];
+  const mpv = { running: true, now: { status: "playing", title: "123", duration: 168 }, command: async (...args: unknown[]) => void told.push(args) };
+  const booth = new Booth({ mpv: mpv as unknown as Mpv, press: () => {} });
+  booth.scene({ tempo: 1.2, hush: false });
+  expect(told.splice(0)).toEqual([["set_property", "speed", 1.2]]);
+  mpv.now = { status: "playing", title: "Lofi FM" } as typeof mpv.now;
+  booth.changed();
+  expect(told.splice(0)).toEqual([["set_property", "speed", 1]]);
+  booth.scene({ tempo: 1.3, hush: true });
+  expect(told.splice(0)).toEqual([["set_property", "volume-gain", -14]]);
+});
+
+test.each([
+  [{ OPI_LANG: "en", LANG: "ja_JP.UTF-8" }, "en"],
+  [{ OPI_LANG: "ja", LANG: "en_US.UTF-8" }, "ja"],
+  [{ LANG: "ja_JP.UTF-8" }, "ja"],
+  [{ LC_MESSAGES: "ja_JP.UTF-8", LANG: "en_US.UTF-8" }, "ja"],
+  [{ LC_ALL: "C", LC_MESSAGES: "ja_JP.UTF-8", LANG: "ja_JP.UTF-8" }, "en"],
+  [{}, "en"],
+])("with %j the text is in %s", (env, lang) => {
+  const script = `import { currentLang } from ${JSON.stringify(join(import.meta.dir, "../extensions/i18n.ts"))}; console.log(currentLang());`;
+  // Away from the repository, whose bunfig would load the tests' own setup.
+  const { stdout } = Bun.spawnSync([process.execPath, "-e", script], { cwd: dir, env });
+  expect(stdout.toString().trim()).toBe(lang);
+});
+
 test.each(SOUNDS)("the %s sound is a WAV file that starts and ends in silence", (sound) => {
   const bytes = wav(sound);
   const view = new DataView(bytes.buffer);
@@ -110,7 +151,7 @@ describe.skipIf(Bun.which("mpv") === null)("the booth on a real mpv", () => {
 });
 
 describe("the lobby", () => {
-  const view: LobbyView = { theme: ansi, width: 80, rows: 24, chosen: 1, notes: { shogi: "saved at move 32", tetris: "best 12000", dj: "x".repeat(60) }, levels: [0, 0.5, 1], music: "m music" };
+  const view: LobbyView = { theme: ansi, width: 80, rows: 24, chosen: 1, notes: { shogi: "saved at move 32", tetris: "best 12000", dj: "x".repeat(60) }, loudness: [0, 0.5, 1], music: "m music" };
 
   test.each([[20, 5], [80, 6], [80, 8], [44, 14], [76, 24], [80, 24], [160, 50]])("fits %i×%i with every room in it", (width, rows) => {
     const { lines, card } = renderLobby({ ...view, width, rows });
@@ -178,6 +219,36 @@ describe("as pi loads it", () => {
       },
     });
     expect(text).toContain("0W 0L 1D");
+  });
+
+  test("the lobby's keys open a room, and leaving the game comes back to the lobby with that room chosen", async () => {
+    const { commands, start } = load([]);
+    await start();
+    // What each screen opened after the last is, and the keys pressed in it.
+    const script: [screen: string, keys: string[]][] = [
+      ["SHOGI", ["\x1b[C", "\r"]],
+      ["Guideline rules · SRS", ["q"]],
+      ["SHOGI", ["\r"]],
+      ["Guideline rules · SRS", ["q"]],
+      ["SHOGI", ["1"]],
+      ["opponent", ["q"]],
+      ["SHOGI", ["q"]],
+    ];
+    const seen: string[] = [];
+    await commands.get("opi")!.handler("", {
+      mode: "tui",
+      sessionManager: { getEntries: () => [], getBranch: () => [] },
+      ui: {
+        custom: (make: (...args: unknown[]) => { render(width: number): string[]; handleInput(data: string): void }) =>
+          new Promise((done) => {
+            const [screen, keys] = script[seen.length]!;
+            const view = make({ terminal: { rows: 24 }, requestRender: () => {} }, { ...plain, getColorMode: () => "truecolor", colors: {} }, {}, done);
+            seen.push(Bun.stripANSI(view.render(80).join("\n")).includes(screen) ? screen : "something else");
+            for (const key of keys) view.handleInput(key);
+          }),
+      },
+    });
+    expect(seen).toEqual(script.map(([screen]) => screen));
   });
 
   test("/opi with a word that is no room says which there are", async () => {
