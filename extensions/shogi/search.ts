@@ -14,6 +14,7 @@ import {
   type Move,
   moveFrom,
   moveTo,
+  opponent,
   PAWN,
   type Position,
   Position as Board,
@@ -170,7 +171,7 @@ function evaluate(position: Position, taste: Int16Array): number {
 
 /** What `side` stands to lose, once every piece's reach is known. */
 function danger({ board, kings, hands, side: toMove }: Position, side: Side): number {
-  const other = (1 - side) as Side;
+  const other = opponent(side);
   const reached = REACHED[other];
   const guarded = REACHED[side];
   const cheapest = CHEAPEST[other];

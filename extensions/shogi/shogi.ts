@@ -6,7 +6,7 @@ import type { Sound } from "../dj/sounds.ts";
 import { currentLang } from "../i18n.ts";
 import { fill, FULLSCREEN } from "../ui.ts";
 import { decodeMoves, encodeMoves, type Game, HANDICAP_NAMES, replay } from "./game.ts";
-import { answer, computerToMove, type Input, input, newSession, resumable, type Session, yourTurn } from "./play.ts";
+import { answer, asked, computerToMove, type Input, input, newSession, resumable, type Session, suggest, yourTurn } from "./play.ts";
 import { SENTE, USI_PATTERN } from "./position.ts";
 import { MIN_ROWS, MIN_WIDTH, renderShogi, renderTooSmall, type Screen } from "./render.ts";
 import { think } from "./search.ts";
@@ -146,12 +146,12 @@ class ShogiView implements Component {
     const pressed = parseKey(data);
     const key = pressed?.replace(/^shift\+(?=.$)/, "").toLowerCase();
     if (!key) return;
-    const { screen, held, asking, resigning } = this.#session;
+    const { screen, doing } = this.#session;
     // Escape first lets go of what is being done, and only then leaves.
-    const busy = screen === "board" && (held || asking || resigning);
+    const busy = screen === "board" && doing.kind !== "choosing";
     if (key === "q" || (key === "escape" && !busy)) return this.quit();
     if (this.#booth.key(key) || !this.#fits()) return;
-    if (key === "t" && yourTurn(this.#session) && !asking && !resigning) return void this.#think(true);
+    if (key === "t" && yourTurn(this.#session) && !asked(this.#session)) return void this.#think(true);
     this.#act({ key });
   }
 
@@ -195,7 +195,7 @@ class ShogiView implements Component {
     const [thought] = await Promise.all([think({ ...state, level: hint ? 4 : playing.level, signal: abort.signal }), new Promise((resolve) => setTimeout(resolve, hint ? 0 : PAUSE_MS))]);
     if (abort.signal.aborted) return;
     this.#stopThinking();
-    if (thought) this.#update(hint ? { ...this.#session, hint: thought.move, held: undefined } : answer(this.#session, thought));
+    if (thought) this.#update(hint ? suggest(this.#session, thought.move) : answer(this.#session, thought));
   }
 
   #stopThinking(): void {

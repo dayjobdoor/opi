@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { canDeclare, type Game, HANDICAP_NAMES, HANDICAPS, newGame, notation, replay } from "../extensions/shogi/game.ts";
-import { answer, computerToMove, input, newSession, type Session, shown, targets } from "../extensions/shogi/play.ts";
+import { answer, computerToMove, heldOf, input, newSession, type Session, shown, suggest, targets } from "../extensions/shogi/play.ts";
 import { fromUsi, GOTE, HIRATE, type Move, PAWN, Position, SENTE, square, toUsi } from "../extensions/shogi/position.ts";
 import { layout, MIN_ROWS, MIN_WIDTH, renderShogi, type View } from "../extensions/shogi/render.ts";
 import { createShogi, soundOf } from "../extensions/shogi/shogi.ts";
@@ -235,7 +235,7 @@ describe("at the board", () => {
     expect(moves(done)).toBe("5g5f");
     expect(computerToMove(done)).toBe(true);
     // Nothing moves on the computer's turn.
-    expect(click(done, square(5, 3), square(5, 4))).toMatchObject({ game: done.game, held: undefined });
+    expect(click(done, square(5, 3), square(5, 4))).toMatchObject({ game: done.game, doing: { kind: "choosing" } });
   });
 
   test("a click works like the keys, and playing white the board is turned", () => {
@@ -251,7 +251,10 @@ describe("at the board", () => {
     expect(moves(asked)).toBe("7g7f 3c3d");
     expect(moves(press(asked, "y"))).toEndWith("8h2b+");
     expect(moves(press(asked, "n"))).toEndWith("8h2b");
-    expect(press(asked, "escape")).toMatchObject({ asking: undefined, held: undefined });
+    expect(press(asked, "escape").doing).toEqual({ kind: "choosing" });
+    // A hint that was still being worked out leaves the question and its piece as they are.
+    expect(moves(press(suggest(asked, fromUsi("2g2f")!), "y"))).toEndWith("8h2b+");
+    expect(heldOf(suggest(asked, fromUsi("2g2f")!))).toEqual({ from: square(8, 8) });
   });
 
   test("a piece in hand is dropped by its letter", () => {
@@ -259,7 +262,8 @@ describe("at the board", () => {
     const held = press(traded, "b");
     expect(targets(held).has(square(5, 5))).toBe(true);
     expect(moves(click(held, square(5, 5)))).toEndWith("B*5e");
-    expect(press(traded, "r").held).toBeUndefined();
+    expect(heldOf(press(traded, "r"))).toBeUndefined();
+    expect(heldOf(suggest(held, fromUsi("2g2f")!))).toBeUndefined();
   });
 
   test("taking back undoes the computer's reply too, and nothing before one's own first turn", () => {
@@ -360,7 +364,7 @@ describe("the screen", () => {
           const text = Bun.stripANSI(lines.join("\n"));
           for (const piece of session.letters ? ["K", "R"] : ["玉", "王"]) expect(text).toContain(piece);
           // Whose turn it is, or how it ended, never falls off the bottom.
-          const word = session.state.result ? TEXT[lang].lost : session.asking ? TEXT[lang].promotes[1]! : TEXT[lang].yourMove;
+          const word = session.state.result ? TEXT[lang].lost : session.doing.kind === "promoting" ? TEXT[lang].promotes[1]! : TEXT[lang].yourMove;
           expect(text).toContain(word);
         }
       }
@@ -572,7 +576,7 @@ test("a pawn in hand is picked up only while there is a file for it", () => {
   const holding = (sfen: string) => {
     const position = new Position(sfen);
     const session = fresh();
-    return input({ ...session, state: { ...session.state, position, legal: position.legalMoves() } }, { hand: PAWN }).held;
+    return heldOf(input({ ...session, state: { ...session.state, position, legal: position.legalMoves() } }, { hand: PAWN }));
   };
   expect(holding("4k4/9/9/9/9/9/PPPPPPPPP/9/4K4 b P 1")).toBeUndefined();
   expect(holding("4k4/9/9/9/9/9/PPPP1PPPP/9/4K4 b P 1")).toEqual({ drop: PAWN });

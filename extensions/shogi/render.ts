@@ -18,6 +18,7 @@ import {
   type Move,
   moveFrom,
   moveTo,
+  opponent,
   PAWN,
   pieceOf,
   PROMOTED,
@@ -30,7 +31,7 @@ import {
   square,
   typeOf,
 } from "./position.ts";
-import { bottom, computerToMove, dropKey, handOf, type Input, MENU, resumable, type Session, shown, targets, yourTurn } from "./play.ts";
+import { asked, bottom, computerToMove, dropKey, handOf, heldOf, type Input, MENU, resumable, type Session, shown, targets, yourTurn } from "./play.ts";
 import { pliesToMate } from "./search.ts";
 import type { Text } from "./text.ts";
 
@@ -124,7 +125,8 @@ interface Cell {
 
 function look({ view, sq, goals, shade }: { view: View; sq: number; goals: Set<number>; shade: Color }): Cell {
   const { session } = view;
-  const { held, cursor, hint } = session;
+  const { cursor, hint } = session;
+  const held = heldOf(session);
   const state = shown(session);
   const piece = state.position.board[sq]!;
   const last = state.sheet.at(-1)?.move;
@@ -180,7 +182,7 @@ function board(view: View): Screen {
 
 /** The keys that do something now and the music, on as many lines as all the keys would take: the board must not jump when they change. */
 function help({ session, theme, text, width, music }: View): string[] {
-  const { state, held, asking, resigning } = session;
+  const { state } = session;
   const keys = (drops: string): [string, string][] => [
     ["←↑↓→", text.help.move],
     ["enter", text.help.pick],
@@ -196,9 +198,9 @@ function help({ session, theme, text, width, music }: View): string[] {
   const own = keys(handOf(state, state.position.side).map(({ type }) => dropKey(type)).join(""));
   const now: [string, string][] = state.result
     ? [["←→", text.help.step], ["↑↓", text.help.ends], ["enter", text.again], ["f", text.help.turn], ["k", text.help.glyphs], ["q", text.quit]]
-    : asking || resigning
+    : asked(session)
       ? [["esc", text.help.letGo]]
-      : held
+      : heldOf(session)
         ? [["←↑↓→", text.help.move], ["enter", text.help.put], ["tab", text.help.next], ["esc", text.help.letGo]]
         : computerToMove(session)
           ? own.filter(([key]) => "ufkq".includes(key))
@@ -228,7 +230,7 @@ function hand(view: View, side: Side, perRow: number): { rows: string[]; at: (x:
   const mine = yourTurn(session) && session.state.position.side === side;
   const items = handOf(shown(session), side);
   if (items.length === 0) return { rows: [theme.fg("dim", "  ─")], at: () => undefined };
-  const { held } = session;
+  const held = heldOf(session);
   const drawn = items.map(({ type, count }) => {
     const chosen = mine && held && "drop" in held && held.drop === type;
     const tile = small({ ...face({ piece: pieceOf(type, side), bg: chosen ? HELD : undefined, letters: session.letters }), facing: facing(session, side), cursor: false }, undefined, mode);
@@ -252,20 +254,20 @@ const HAND_CELL = 8;
 /** A question and its two answers, each of which can be clicked. */
 function question(view: View): { text: string; key?: string }[] | undefined {
   const { session, theme, text, mode } = view;
-  const { state, asking, resigning } = session;
-  const ask = (words: string, yes: string, no: string) => [
+  const { state, doing } = session;
+  const ask = ({ words, yes, no }: { words: string; yes: string; no: string }) => [
     { text: `${theme.bold(theme.fg("warning", words))}  ` },
     { text: `${theme.fg("accent", "y")} ${yes}`, key: "y" },
     { text: "   " },
     { text: `${theme.fg("accent", "n")} ${no}`, key: "n" },
   ];
-  if (resigning) return ask(text.resign, theme.fg("text", text.yes), theme.fg("text", text.no));
-  if (!asking) return undefined;
-  const piece = state.position.board[moveFrom(asking.promote)]!;
+  if (doing.kind === "resigning") return ask({ words: text.resign, yes: theme.fg("text", text.yes), no: theme.fg("text", text.no) });
+  if (doing.kind !== "promoting") return undefined;
+  const piece = state.position.board[moveFrom(doing.promote)]!;
   const side = sideOf(piece);
   const tile = (type: number, label: string) =>
     `${small({ ...face({ piece: pieceOf(type, side), letters: session.letters }), facing: facing(session, side), cursor: false }, undefined, mode)} ${theme.fg("text", label)}`;
-  return ask(text.promote, tile(typeOf(piece) + PROMOTED, text.promotes[0]!), tile(typeOf(piece), text.promotes[1]!));
+  return ask({ words: text.promote, yes: tile(typeOf(piece) + PROMOTED, text.promotes[0]!), no: tile(typeOf(piece), text.promotes[1]!) });
 }
 
 /** What is happening, or what is being asked, in the middle of the screen; and the key a click on it stands for. */
@@ -418,7 +420,7 @@ function full(view: View): Screen {
   const drawn = kind === "large" ? shaded(view) : lined(view, kind === "huge");
   const { rows } = drawn;
 
-  const [far, near] = [(1 - bottom(session)) as Side, bottom(session)];
+  const [far, near] = [opponent(bottom(session)), bottom(session)];
   const top = hand(view, far, 3);
   const own = hand(view, near, 3);
   const meter = balance(view, PANEL);
@@ -461,7 +463,7 @@ function plain(view: View): Screen {
   const goals = targets(session);
   const margin = Math.floor((width - 39) / 2);
   const indent = " ".repeat(margin);
-  const [far, near] = [(1 - bottom(session)) as Side, bottom(session)];
+  const [far, near] = [opponent(bottom(session)), bottom(session)];
   const top = hand(view, far, 5);
   const own = hand(view, near, 5);
   const last = session.state.sheet.length ? sheetLines(view, 1)[0]! : "";

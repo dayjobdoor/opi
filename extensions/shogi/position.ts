@@ -4,6 +4,7 @@
 export type Side = 0 | 1; // 0 = sente (▲, moves up the board), 1 = gote (△)
 export const SENTE = 0;
 export const GOTE = 1;
+export const opponent = (side: Side): Side => (1 - side) as Side;
 
 /** Piece types; a promoted piece is its type + PROMOTED. On the board gote's carry bit 16. */
 export const [PAWN, LANCE, KNIGHT, SILVER, GOLD, BISHOP, ROOK, KING] = [1, 2, 3, 4, 5, 6, 7, 8] as const;
@@ -162,7 +163,7 @@ export class Position {
   }
 
   #pass(): void {
-    this.side = (1 - this.side) as Side;
+    this.side = opponent(this.side);
     this.lo ^= KEYS.side[0]!;
     this.hi ^= KEYS.side[1]!;
   }
@@ -257,7 +258,7 @@ export class Position {
 
   /** The king of `side` stands attacked. A side without a king, as in a problem, never does. */
   inCheck(side: Side = this.side): boolean {
-    return this.kings[side] !== 0 && this.attacked(this.kings[side], (1 - side) as Side);
+    return this.kings[side] !== 0 && this.attacked(this.kings[side], opponent(side));
   }
 
   /**
@@ -329,7 +330,7 @@ export class Position {
     }
     for (const jump of JUMPS) {
       const at = king + (side === GOTE ? -jump : jump);
-      if (board[at] !== pieceOf(KNIGHT, (1 - side) as Side)) continue;
+      if (board[at] !== pieceOf(KNIGHT, opponent(side))) continue;
       if (answers) return [];
       answers = [at];
     }
@@ -338,7 +339,7 @@ export class Position {
 
   /** After `move` was made: it left the mover's king attacked, or mated by dropping a pawn. */
   broke(move: Move): boolean {
-    const mover = (1 - this.side) as Side;
+    const mover = opponent(this.side);
     if (this.inCheck(mover)) return true;
     if (dropped(move) !== PAWN) return false;
     const front = moveTo(move) + (mover === SENTE ? -STRIDE : STRIDE);

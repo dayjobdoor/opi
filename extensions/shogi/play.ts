@@ -1,7 +1,7 @@
 // Shogi at the board as pure functions: the menu, choosing a piece and where it goes, taking back, resigning. Keys and
 // clicks come in as `input(session, …)`; the computer's answer comes in as `answer(session, thought)`.
 import { canDeclare, type Game, type Handicap, HANDICAP_NAMES, newGame, replay, type State } from "./game.ts";
-import { BISHOP, dropped, fileOf, GOLD, GOTE, HAND_TYPES, KNIGHT, LANCE, type Move, moveFrom, moveTo, PAWN, promotes, rankOf, ROOK, SENTE, type Side, SILVER, square, SQUARES } from "./position.ts";
+import { BISHOP, dropped, fileOf, GOLD, GOTE, HAND_TYPES, KNIGHT, LANCE, type Move, moveFrom, moveTo, opponent, PAWN, promotes, rankOf, ROOK, SENTE, type Side, SILVER, square, SQUARES } from "./position.ts";
 import { pliesToMate, type Thought } from "./search.ts";
 
 /** 1 to 5 is the computer's strength; 0 is two people at one keyboard. */
@@ -18,6 +18,14 @@ export interface Tally {
   draws: number;
 }
 type Held = { from: number } | { drop: number };
+/** What the player is in the middle of: one thing at a time. */
+type Doing =
+  | { kind: "choosing" }
+  | { kind: "holding"; held: Held }
+  /** Both ways to make one move: whether to promote is the player's to say. */
+  | { kind: "promoting"; held: Held; promote: Move; decline: Move }
+  | { kind: "resigning" };
+const CHOOSING: Doing = { kind: "choosing" };
 export const MENU = ["level", "handicap", "you"] as const;
 
 export interface Session {
@@ -29,10 +37,7 @@ export interface Session {
   game: Game;
   state: State;
   cursor: number;
-  held: Held | undefined;
-  /** Both ways to make one move: whether to promote is the player's to say. */
-  asking: { promote: Move; decline: Move } | undefined;
-  resigning: boolean;
+  doing: Doing;
   turned: boolean;
   letters: boolean;
   hint: Move | undefined;
@@ -56,9 +61,7 @@ export function newSession({ setup, game, letters, tally }: { setup: Setup; game
     game: board,
     state: saved ?? replay(board)!,
     cursor: HOME,
-    held: undefined,
-    asking: undefined,
-    resigning: false,
+    doing: CHOOSING,
     turned: false,
     letters,
     hint: undefined,
@@ -72,7 +75,7 @@ export function newSession({ setup, game, letters, tally }: { setup: Setup; game
 export const resumable = ({ game, state }: Session): boolean => game.moves.length > 0 && !state.result;
 
 /** Whose pieces are at the bottom of the screen. */
-export const bottom = ({ playing, turned }: Session): Side => (playing.level === 0 ? (turned ? GOTE : SENTE) : ((turned ? 1 - playing.you : playing.you) as Side));
+export const bottom = ({ playing, turned }: Session): Side => (playing.level === 0 ? (turned ? GOTE : SENTE) : turned ? opponent(playing.you) : playing.you);
 
 export const computerToMove = (session: Session): boolean =>
   session.screen === "board" && !session.state.result && session.playing.level !== 0 && session.state.position.side !== session.playing.you;
@@ -82,8 +85,15 @@ export const yourTurn = (session: Session): boolean => session.screen === "board
 /** The position on the screen: the game's own, unless an earlier one is being looked at. */
 export const shown = ({ review, state }: Session): State => review ?? state;
 
+export const heldOf = ({ doing }: Session): Held | undefined => ("held" in doing ? doing.held : undefined);
+
+/** A question is open, and the board waits for its answer. */
+export const asked = ({ doing }: Session): boolean => doing.kind === "promoting" || doing.kind === "resigning";
+
 /** Squares the held piece may go to. */
-export function targets({ held, state }: Session): Set<number> {
+export function targets(session: Session): Set<number> {
+  const { state } = session;
+  const held = heldOf(session);
   if (!held) return new Set();
   return new Set(state.legal.filter((move) => ("from" in held ? moveFrom(move) === held.from : dropped(move) === held.drop)).map(moveTo));
 }
@@ -91,7 +101,7 @@ export function targets({ held, state }: Session): Set<number> {
 const DROP_KEYS: Record<string, number> = { p: PAWN, l: LANCE, n: KNIGHT, s: SILVER, g: GOLD, b: BISHOP, r: ROOK };
 export const dropKey = (type: number): string => Object.keys(DROP_KEYS).find((key) => DROP_KEYS[key] === type)!;
 
-const idle = { held: undefined, asking: undefined, resigning: false, hint: undefined, review: undefined } as const;
+const idle = { doing: CHOOSING, hint: undefined, review: undefined };
 
 /** Starts or goes on with the game the menu shows. */
 function start(session: Session, game: Game): Session {
@@ -107,8 +117,8 @@ export function input(session: Session, event: Input): Session {
     return "key" in event ? menuKey(session, event.key) : session;
   }
   if ("row" in event) return session;
-  if ("square" in event) return yourTurn(session) && !session.asking && !session.resigning ? choose({ ...session, cursor: event.square }) : session;
-  if ("hand" in event) return yourTurn(session) && !session.asking && !session.resigning ? takeFromHand(session, event.hand) : session;
+  if ("square" in event) return yourTurn(session) && !asked(session) ? choose({ ...session, cursor: event.square }) : session;
+  if ("hand" in event) return yourTurn(session) && !asked(session) ? takeFromHand(session, event.hand) : session;
   return boardKey(session, event.key);
 }
 
@@ -127,7 +137,7 @@ function menuKey(session: Session, key: string): Session {
         case "handicap":
           return { ...session, setup: { ...setup, handicap: HANDICAP_NAMES[(HANDICAP_NAMES.indexOf(setup.handicap) + by + HANDICAP_NAMES.length) % HANDICAP_NAMES.length]! } };
         case "you":
-          return { ...session, setup: { ...setup, you: (1 - setup.you) as Side } };
+          return { ...session, setup: { ...setup, you: opponent(setup.you) } };
       }
     }
     // Nothing falls through to here: every row above returns.
@@ -143,20 +153,20 @@ function menuKey(session: Session, key: string): Session {
 }
 
 function boardKey(session: Session, key: string): Session {
-  const { state, asking } = session;
+  const { state, doing } = session;
   if (key === "f") return { ...session, turned: !session.turned };
   if (key === "k") return { ...session, letters: !session.letters };
   if (state.result) return key === "enter" ? { ...session, ...idle, screen: "menu" } : lookBack(session, key);
-  if (session.resigning) {
+  if (doing.kind === "resigning") {
     if (key === "y" || key === "enter") return settle({ ...session, ...idle, game: { ...session.game, ended: "resigned" } });
-    return key === "n" || key === "escape" || key === "x" ? { ...session, resigning: false } : session;
+    return key === "n" || key === "escape" || key === "x" ? { ...session, doing: CHOOSING } : session;
   }
   if (key === "u") return takeBack(session);
   if (!yourTurn(session)) return session;
-  if (asking) {
-    if (key === "y" || key === "enter" || key === "space") return play(session, asking.promote);
-    if (key === "n") return play(session, asking.decline);
-    return key === "escape" ? { ...session, asking: undefined, held: undefined } : session;
+  if (doing.kind === "promoting") {
+    if (key === "y" || key === "enter" || key === "space") return play(session, doing.promote);
+    if (key === "n") return play(session, doing.decline);
+    return key === "escape" ? { ...session, doing: CHOOSING } : session;
   }
   const step = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[key];
   if (step) return { ...session, cursor: moveCursor(session, step[0]!, step[1]!) };
@@ -165,12 +175,12 @@ function boardKey(session: Session, key: string): Session {
     case "space":
       return choose(session);
     case "escape":
-      return { ...session, held: undefined, hint: undefined };
+      return { ...session, doing: CHOOSING, hint: undefined };
     case "tab":
     case "shift+tab":
       return cycle(session, key === "tab" ? 1 : -1);
     case "x":
-      return { ...session, ...idle, resigning: true };
+      return { ...session, ...idle, doing: { kind: "resigning" } };
     case "w":
       return canDeclare(state) ? declare(session) : session;
     default:
@@ -196,29 +206,31 @@ function moveCursor(session: Session, dx: number, dy: number): number {
 
 /** Enter or a click on the cursor's square: pick up, put down, or change one's mind. */
 function choose(session: Session): Session {
-  const { cursor, held, state } = session;
-  const clear = { ...session, hint: undefined };
+  const { cursor, state } = session;
+  const held = heldOf(session);
+  const clear = { ...session, doing: CHOOSING, hint: undefined };
   if (held && targets(session).has(cursor)) {
     const ways = state.legal.filter((move) => moveTo(move) === cursor && ("from" in held ? moveFrom(move) === held.from : dropped(move) === held.drop));
     const promote = ways.find(promotes);
     const decline = ways.find((move) => !promotes(move));
-    if (promote && decline) return { ...clear, asking: { promote, decline } };
+    if (promote && decline) return { ...clear, doing: { kind: "promoting", held, promote, decline } };
     return play(session, (promote ?? decline)!);
   }
-  if (held && "from" in held && held.from === cursor) return { ...clear, held: undefined };
-  return { ...clear, held: state.legal.some((move) => moveFrom(move) === cursor) ? { from: cursor } : undefined };
+  if (held && "from" in held && held.from === cursor) return clear;
+  return state.legal.some((move) => moveFrom(move) === cursor) ? { ...clear, doing: { kind: "holding", held: { from: cursor } } } : clear;
 }
 
 function takeFromHand(session: Session, type: number): Session {
-  if (session.held && "drop" in session.held && session.held.drop === type) return { ...session, held: undefined };
-  return session.state.legal.some((move) => dropped(move) === type) ? { ...session, held: { drop: type }, hint: undefined } : session;
+  const held = heldOf(session);
+  if (held && "drop" in held && held.drop === type) return { ...session, doing: CHOOSING };
+  return session.state.legal.some((move) => dropped(move) === type) ? { ...session, doing: { kind: "holding", held: { drop: type } }, hint: undefined } : session;
 }
 
 /** Tab: with a piece picked up its squares in turn, otherwise the pieces that can move. */
 function cycle(session: Session, by: number): Session {
   const goals = targets(session);
   const movers = new Set(session.state.legal.map(moveFrom));
-  const stops = SQUARES.filter((sq) => (session.held ? goals : movers).has(sq));
+  const stops = SQUARES.filter((sq) => (heldOf(session) ? goals : movers).has(sq));
   if (stops.length === 0) return session;
   const at = stops.indexOf(session.cursor);
   return { ...session, cursor: stops[at === -1 ? (by > 0 ? 0 : stops.length - 1) : (at + by + stops.length) % stops.length]! };
@@ -256,6 +268,9 @@ function takeBack(session: Session): Session {
   const back = { handicap: game.handicap, moves: game.moves.slice(0, count) };
   return { ...session, ...idle, game: back, state: replay(back)!, judged: undefined };
 }
+
+/** A move to suggest: it takes the place of a piece picked up meanwhile, but not of a question. */
+export const suggest = (session: Session, hint: Move): Session => ({ ...session, hint, doing: asked(session) ? session.doing : CHOOSING });
 
 /** The computer's move, for the position it was asked about; or the win it declares instead. */
 export function answer(session: Session, thought: Thought): Session {

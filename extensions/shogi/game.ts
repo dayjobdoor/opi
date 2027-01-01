@@ -17,6 +17,7 @@ import {
   type Move,
   moveFrom,
   moveTo,
+  opponent,
   PAWN,
   Position,
   PROMOTED,
@@ -108,7 +109,7 @@ export function replay(game: Game): State | undefined {
   }
   const legal = position.legalMoves();
   const { side } = position;
-  const other = (1 - side) as Side;
+  const other = opponent(side);
   let result = ends(seen, side);
   if (!result && legal.length === 0) result = { winner: other, by: "mate" };
   // Only here, not as a move no longer accepted: a game saved before there was this rule may be longer.
@@ -130,7 +131,7 @@ function ends(seen: readonly Seen[], toMove: Side): Result | undefined {
   if (times.length < 4) return undefined;
   const checker = perpetual(seen, times[0]!);
   if (checker === undefined) return { winner: null, by: "repetition" };
-  return { winner: (checker === "mover" ? 1 - toMove : toMove) as Side, by: "perpetual check" };
+  return { winner: checker === "mover" ? opponent(toMove) : toMove, by: "perpetual check" };
 }
 
 /** Who gave check with every move since the position at `from`: the side now to move, the other one, or neither. */
