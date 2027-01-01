@@ -84,7 +84,7 @@ const ja: Text = {
   gameOver: "ゲームオーバー",
   newBest: "ベスト更新！",
   retry: "もう一度",
-  help: ["←→ 移動  ↓ ソフト  space ハード  ↑x z 回転", "c ホールド  g ゴースト  p 停止  q 終了"],
+  help: ["←→ 移動  ↓ ソフト  space ハード  ↑x z 回転", "c ホールド  g ゴースト  p ポーズ  q 保存終了"],
 };
 
 export const TEXT: Record<Lang, Text> = { en, ja };

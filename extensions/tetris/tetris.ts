@@ -17,10 +17,11 @@ const FRAME_MS = 16;
 /** A stalled event loop should not drop the piece through the stack in one frame. */
 const MAX_FRAME_MS = 100;
 
+const VERSION = 2;
 // Every later version keeps `best` at the top level, so a best score survives a format change that drops the game.
-const Later = compile(obj({ version: int({ minimum: 3 }), best: int({ minimum: 0 }) }, { open: true }));
+const Later = compile(obj({ version: int({ minimum: VERSION + 1 }), best: int({ minimum: 0 }) }, { open: true }));
 const SaveV1 = compile(obj({ version: lit(1), best: int({ minimum: 0 }), game: nullable(GameV1Schema), ghost: bool() }));
-const SaveSchema = obj({ version: lit(2), best: int({ minimum: 0 }), game: nullable(GameSchema), ghost: bool(), startLevel: StartLevel });
+const SaveSchema = obj({ version: lit(VERSION), best: int({ minimum: 0 }), game: nullable(GameSchema), ghost: bool(), startLevel: StartLevel });
 export type Save = Static<typeof SaveSchema>;
 const Save = compile(SaveSchema);
 
@@ -59,7 +60,7 @@ function readSave(data: unknown): Save | undefined {
   const v1 = SaveV1.validate(data);
   if (!v1.ok) return undefined;
   const { best, game, ghost } = v1.value;
-  return { version: 2, best, game: game && { ...game, start: 1 }, ghost, startLevel: 1 };
+  return { version: VERSION, best, game: game && { ...game, start: 1 }, ghost, startLevel: 1 };
 }
 
 /** Best score over every saved entry; the game and settings from the latest one on this branch. */
@@ -75,46 +76,46 @@ function load(sessions: ExtensionContext["sessionManager"]): Save {
     const save = readSave(entry.data);
     if (save) return { ...save, best };
   }
-  return { version: 2, best, game: null, ghost: true, startLevel: 1 };
+  return { version: VERSION, best, game: null, ghost: true, startLevel: 1 };
 }
 
 class TetrisView implements Component {
   readonly wantsKeyRelease = true;
-  private session: Session;
-  private palette: Palette | undefined;
-  private lines: { width: number; lines: string[] } | undefined;
-  private width = 0;
-  private last = 0;
-  private timer: ReturnType<typeof setInterval> | undefined;
-  private readonly tui: TUI;
-  private readonly theme: Theme;
-  private readonly text: Text;
-  private readonly save: (data: Save) => void;
-  private readonly close: () => void;
-  private readonly booth: Booth;
-  private readonly unhook: () => void;
-  private saved: string;
+  #session: Session;
+  #palette: Palette | undefined;
+  #lines: { width: number; lines: string[] } | undefined;
+  #width = 0;
+  #last = 0;
+  #timer: ReturnType<typeof setInterval> | undefined;
+  readonly #tui: TUI;
+  readonly #theme: Theme;
+  readonly #text: Text;
+  readonly #save: (data: Save) => void;
+  readonly #close: () => void;
+  readonly #booth: Booth;
+  readonly #unhook: () => void;
+  #saved: string;
 
   constructor({ tui, theme, text, saved, booth, save, close }: { tui: TUI; theme: Theme; text: Text; saved: Save; booth: Booth; save: (data: Save) => void; close: () => void }) {
-    this.booth = booth;
-    this.unhook = booth.onChange(() => tui.requestRender());
-    this.tui = tui;
-    this.theme = theme;
-    this.text = text;
-    this.save = save;
-    this.close = close;
-    this.session = newSession(saved);
-    this.saved = JSON.stringify({ version: 2, best: saved.best, game: saved.game, ghost: saved.ghost, startLevel: saved.startLevel } satisfies Save);
+    this.#booth = booth;
+    this.#unhook = booth.onChange(() => tui.requestRender());
+    this.#tui = tui;
+    this.#theme = theme;
+    this.#text = text;
+    this.#save = save;
+    this.#close = close;
+    this.#session = newSession(saved);
+    this.#saved = JSON.stringify({ version: VERSION, best: saved.best, game: saved.game, ghost: saved.ghost, startLevel: saved.startLevel } satisfies Save);
   }
 
   render(width: number): string[] {
-    this.width = width;
-    const rows = this.tui.terminal.rows;
-    if (!this.fits()) return fill(renderTooSmall({ width, rows, theme: this.theme, text: this.text }), rows).lines;
-    if (this.lines?.width !== width) this.lines = { width, lines: this.draw(width) };
+    this.#width = width;
+    const rows = this.#tui.terminal.rows;
+    if (!this.#fits()) return fill(renderTooSmall({ width, rows, theme: this.#theme, text: this.#text }), rows).lines;
+    if (this.#lines?.width !== width) this.#lines = { width, lines: this.#draw(width) };
     // The music takes a row of its own when there is one to spare; its keys work either way.
-    const music = rows > ROWS ? [center(this.booth.line({ theme: this.theme, width: Math.min(width, 76) }), width)] : [];
-    return fill([...this.lines.lines, ...music], rows).lines;
+    const music = rows > ROWS ? [center(this.#booth.line({ theme: this.#theme, width: Math.min(width, 76) }), width)] : [];
+    return fill([...this.#lines.lines, ...music], rows).lines;
   }
 
   handleInput(data: string): void {
@@ -122,84 +123,84 @@ class TetrisView implements Component {
     const key = parseKey(data)?.replace(/^shift\+(?=.$)/, "").toLowerCase();
     if (!key) return;
     if (type === "press" && (key === "q" || key === "escape")) return this.quit();
-    if (type !== "release" && this.booth.key(key)) return;
-    if (!this.fits() && type !== "release") return;
-    this.update(input(this.session, { key, type, seed: Date.now() }));
+    if (type !== "release" && this.#booth.key(key)) return;
+    if (!this.#fits() && type !== "release") return;
+    this.#update(input(this.#session, { key, type, seed: Date.now() }));
   }
 
   invalidate(): void {
-    this.lines = undefined;
-    this.palette = undefined;
+    this.#lines = undefined;
+    this.#palette = undefined;
   }
 
   /** Save and leave; also runs on session shutdown. */
   quit(): void {
     this.dispose();
-    this.persist();
-    this.close();
+    this.#persist();
+    this.#close();
   }
 
   dispose(): void {
-    clearInterval(this.timer);
-    this.timer = undefined;
-    this.unhook();
-    this.booth.scene();
+    clearInterval(this.#timer);
+    this.#timer = undefined;
+    this.#unhook();
+    this.#booth.scene();
   }
 
   /** Appends an entry only when it differs from the last one loaded or written. */
-  private persist(): void {
-    const { game, best, ghost, startLevel } = this.session;
-    const data: Save = { version: 2, best: Math.max(best, game.score), game: resumable(game) ? game : null, ghost, startLevel };
+  #persist(): void {
+    const { game, best, ghost, startLevel } = this.#session;
+    const data: Save = { version: VERSION, best: Math.max(best, game.score), game: resumable(game) ? game : null, ghost, startLevel };
     const json = JSON.stringify(data);
-    if (json === this.saved) return;
-    this.save(data);
-    this.saved = json;
+    if (json === this.#saved) return;
+    this.#save(data);
+    this.#saved = json;
   }
 
-  private fits(): boolean {
-    return this.width >= MIN_WIDTH && this.tui.terminal.rows >= ROWS;
+  #fits(): boolean {
+    return this.#width >= MIN_WIDTH && this.#tui.terminal.rows >= ROWS;
   }
 
-  private draw(width: number): string[] {
-    this.palette ??= piecePalette(this.theme.colors);
-    return renderTetris({ session: this.session, theme: this.theme, palette: this.palette, text: this.text, width });
+  #draw(width: number): string[] {
+    this.#palette ??= piecePalette(this.#theme.colors);
+    return renderTetris({ session: this.#session, theme: this.#theme, palette: this.#palette, text: this.#text, width });
   }
 
-  private frame(): void {
+  #frame(): void {
     const now = performance.now();
-    const elapsed = Math.min(now - this.last, MAX_FRAME_MS);
-    this.last = now;
+    const elapsed = Math.min(now - this.#last, MAX_FRAME_MS);
+    this.#last = now;
     // A terminal shrunk mid-game pauses it, so the game does not run on unseen.
-    if (!this.fits() && this.session.phase.kind === "playing") return this.update(input(this.session, { key: "p", type: "press", seed: 0 }));
-    this.update(step(this.session, elapsed));
+    if (!this.#fits() && this.#session.phase.kind === "playing") return this.#update(input(this.#session, { key: "p", type: "press", seed: 0 }));
+    this.#update(step(this.#session, elapsed));
   }
 
-  private update(next: Session): void {
-    if (next === this.session) return;
-    const ended = next.phase.kind === "over" && this.session.phase.kind !== "over";
-    const sound = soundOf(this.session, next);
-    if (sound) this.booth.sound(sound);
-    this.session = next;
-    this.booth.scene({ tempo: next.phase.kind === "playing" ? tempo(level(next.game)) : 1, hush: next.phase.kind === "paused" });
-    if (ended) this.persist();
-    this.runClock();
+  #update(next: Session): void {
+    if (next === this.#session) return;
+    const ended = next.phase.kind === "over" && this.#session.phase.kind !== "over";
+    const sound = soundOf(this.#session, next);
+    if (sound) this.#booth.sound(sound);
+    this.#session = next;
+    this.#booth.scene({ tempo: next.phase.kind === "playing" ? tempo(level(next.game)) : 1, hush: next.phase.kind === "paused" });
+    if (ended) this.#persist();
+    this.#runClock();
     // Most frames change nothing visible (gravity and lock timers, a callout mid-stage); redraw only real changes.
-    if (this.width === 0) return;
-    const lines = this.draw(this.width);
-    if (this.lines?.width === this.width && same(lines, this.lines.lines)) return;
-    this.lines = { width: this.width, lines };
-    this.tui.requestRender();
+    if (this.#width === 0) return;
+    const lines = this.#draw(this.#width);
+    if (this.#lines?.width === this.#width && same(lines, this.#lines.lines)) return;
+    this.#lines = { width: this.#width, lines };
+    this.#tui.requestRender();
   }
 
-  private runClock(): void {
-    if (needsClock(this.session) === (this.timer !== undefined)) return;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = undefined;
+  #runClock(): void {
+    if (needsClock(this.#session) === (this.#timer !== undefined)) return;
+    if (this.#timer) {
+      clearInterval(this.#timer);
+      this.#timer = undefined;
       return;
     }
-    this.last = performance.now();
-    this.timer = setInterval(() => this.frame(), FRAME_MS);
+    this.#last = performance.now();
+    this.#timer = setInterval(() => this.#frame(), FRAME_MS);
   }
 }
 

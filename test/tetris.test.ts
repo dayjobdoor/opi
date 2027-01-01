@@ -21,10 +21,11 @@ import {
   type Session,
   step,
 } from "../extensions/tetris/play.ts";
-import { beforeClear, clockTime, layout, MIN_WIDTH, pps, ROWS, renderTetris, renderTooSmall, WIDE_WIDTH, wiped } from "../extensions/tetris/render.ts";
+import { beforeClear, clockTime, MIN_WIDTH, pps, ROWS, renderTetris, renderTooSmall, WIDE_WIDTH, wiped } from "../extensions/tetris/render.ts";
 import { TEXT } from "../extensions/tetris/text.ts";
 import { silentBooth } from "./booth.ts";
 import { ansi } from "./theme.ts";
+import { waitFor } from "./wait.ts";
 import { createTetris, soundOf, tempo } from "../extensions/tetris/tetris.ts";
 
 /** A board from rows counted up from the floor, written top to bottom: `floor(["IIIII.IIII", "IIII..IIII"])`. */
@@ -476,10 +477,6 @@ describe("render", () => {
     "game over": { ...busy, phase: { kind: "over", at: 0 }, clock: CURTAIN_MS, newBest: true },
   } satisfies Record<string, Session>;
 
-  test("the stats panel appears from the README's 80 columns", () => {
-    expect([44, 79, 80, 200].map(layout)).toEqual(["compact", "compact", "wide", "wide"]);
-  });
-
   for (const [name, session] of Object.entries(screens)) {
     test(`${name}: exactly ${ROWS} lines within every width, in both languages`, () => {
       for (const text of Object.values(TEXT)) {
@@ -504,8 +501,8 @@ describe("render", () => {
     expect(show(screens["callouts and level up"])).toContain("LEVEL UP");
     expect(show(screens["callouts and level up"])).toContain("10:00:00");
     expect(show(busy)).toContain("█".repeat(WIDTH * 2)); // a cleared row, before the wipe
-    expect(show(screens.flash, WIDE_WIDTH)).toContain("STATS");
-    expect(show(screens.flash, WIDE_WIDTH - 1)).not.toContain("STATS");
+    // The README's 80 columns.
+    expect([44, 79, 80, 200].map((width) => show(screens.flash, width).includes("STATS"))).toEqual([false, false, true, true]);
   });
 
   test("callouts are readable whole in the narrow column too", () => {
@@ -566,6 +563,32 @@ describe("what the DJ hears", () => {
     expect(drop({ ...place(start, { board: floor(["IIIIIIIII."]), active: upright }), lines: 9 })).toBe("level");
     const before = playing(start);
     expect(soundOf(before, input(before, { key: "left", type: "press", seed: 0 }))).toBeUndefined();
+  });
+
+  test("the music follows the level while one plays, is turned down in a pause and let go at the end", async () => {
+    const booth = silentBooth();
+    const scenes: unknown[] = [];
+    booth.scene = (scene) => scenes.push(scene);
+    const { promise: closed, resolve: close } = Promise.withResolvers<void>();
+    const pi = { on: () => {}, registerCommand: () => {}, appendEntry: () => {} };
+    await createTetris(pi as never, booth).open({
+      mode: "tui",
+      sessionManager: { getEntries: () => [], getBranch: () => [] },
+      ui: {
+        custom: async (factory: (...args: unknown[]) => { render(width: number): string[]; handleInput(data: string): void }) => {
+          const theme = { ...ansi, colors: { text: parseColor("#eeeeee") } };
+          const view = factory({ terminal: { rows: ROWS }, requestRender: () => {} }, theme, {}, close);
+          view.render(MIN_WIDTH);
+          for (const key of [...Array(10).fill("\x1b[C"), "\r"]) view.handleInput(key);
+          await waitFor("the countdown to end", () => Bun.deepEquals(scenes.at(-1), { tempo: tempo(11), hush: false }), 15_000);
+          view.handleInput("p");
+          expect(scenes.at(-1)).toEqual({ tempo: 1, hush: true });
+          view.handleInput("q");
+          expect(scenes.at(-1)).toBeUndefined();
+        },
+      },
+    } as never);
+    await closed;
   });
 
   test("the music is as recorded at level 1 and never more than a third faster", () => {
