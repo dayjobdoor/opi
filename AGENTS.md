@@ -9,4 +9,4 @@ Run `bun run check` before committing. After changing a screen, look at it in a 
 - Shogi's rules are checked by published move counts. A change that alters one is wrong.
 - Do not copy code from GPL shogi engines; opi is MIT.
 - On-screen text exists in English and Japanese, both in the same change.
-- To release, raise `version` in `package.json` on `main`, rehearse with `gh workflow run release.yml`, and push the tag `v<version>`: [release.yml](.github/workflows/release.yml) publishes it to npm. A published version can never be replaced.
+- Pushing a new `version` in `package.json` to `main` releases it: [release.yml](.github/workflows/release.yml) checks it, publishes it to npm and tags it. A published version can never be replaced.

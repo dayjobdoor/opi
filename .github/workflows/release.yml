@@ -1,15 +1,35 @@
 name: release
+# A version in package.json that npm does not have yet is published, then tagged.
 on:
   push:
-    tags: ["v*"]
-  # By hand it is a rehearsal: everything but the upload.
-  workflow_dispatch:
+    branches: [main]
 permissions:
   contents: read
 concurrency: release
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      new: ${{ steps.npm.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: npm
+        run: |
+          version=$(jq -r .version package.json)
+          status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@dayjobdoor%2fopi/$version")
+          echo "$version: npm answers $status"
+          case $status in
+            200) ;;
+            404) echo "new=$version" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
   # Installed packages run here, where nothing can be published.
   check:
+    needs: version
+    if: needs.version.outputs.new != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -28,7 +48,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      id-token: write # npm trusts this workflow by name instead of a token: npm trust list @dayjobdoor/opi
+      id-token: write # npm trusts this workflow by its file name instead of a token: npm trust list @dayjobdoor/opi
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +57,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - if: github.event_name == 'push'
-        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version package.json)"
-      # Verbose, because npm says only there whether it accepted this workflow.
-      - run: npm publish --loglevel verbose ${{ github.event_name != 'push' && '--dry-run' || '' }}
+      - run: npm publish
+  tag:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.new }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/v$VERSION" -f "sha=$GITHUB_SHA"
