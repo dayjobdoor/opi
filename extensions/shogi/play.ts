@@ -5,7 +5,8 @@ import { BISHOP, dropped, fileOf, GOLD, GOTE, HAND_TYPES, KNIGHT, LANCE, type Mo
 import { pliesToMate, type Thought } from "./search.ts";
 
 /** 1 to 5 is the computer's strength; 0 is two people at one keyboard. */
-type Level = 0 | 1 | 2 | 3 | 4 | 5;
+export const LEVELS = [0, 1, 2, 3, 4, 5] as const;
+type Level = (typeof LEVELS)[number];
 export interface Setup {
   level: Level;
   you: Side;
@@ -133,7 +134,7 @@ function menuKey(session: Session, key: string): Session {
       const by = key === "left" ? -1 : 1;
       switch (MENU[row]!) {
         case "level":
-          return { ...session, setup: { ...setup, level: ((setup.level + by + 6) % 6) as Level } };
+          return { ...session, setup: { ...setup, level: LEVELS[(setup.level + by + LEVELS.length) % LEVELS.length]! } };
         case "handicap":
           return { ...session, setup: { ...setup, handicap: HANDICAP_NAMES[(HANDICAP_NAMES.indexOf(setup.handicap) + by + HANDICAP_NAMES.length) % HANDICAP_NAMES.length]! } };
         case "you":
@@ -241,7 +242,7 @@ function play(session: Session, move: Move): Session {
   return settle({ ...session, ...idle, cursor: moveTo(move), game });
 }
 
-const declare = (session: Session): Session => settle({ ...session, ...idle, game: { ...session.game, ended: "declared" } });
+export const declare = (session: Session): Session => settle({ ...session, ...idle, game: { ...session.game, ended: "declared" } });
 
 /** Works out where the game stands, and counts it once it has ended. */
 function settle(session: Session): Session {
@@ -272,11 +273,9 @@ function takeBack(session: Session): Session {
 /** A move to suggest: it takes the place of a piece picked up meanwhile, but not of a question. */
 export const suggest = (session: Session, hint: Move): Session => ({ ...session, hint, doing: asked(session) ? session.doing : CHOOSING });
 
-/** The computer's move, for the position it was asked about; or the win it declares instead. */
+/** The computer's move, for the position it was asked about. */
 export function answer(session: Session, thought: Thought): Session {
-  const { position } = session.state;
-  if (canDeclare(session.state)) return declare(session);
-  const { side } = position;
+  const { side } = session.state.position;
   // It was judged before the move, and is shown after it: a mate is one move nearer.
   const score = pliesToMate(thought.score) === undefined ? thought.score : thought.score + Math.sign(thought.score);
   return { ...play(session, thought.move), judged: side === SENTE ? score : -score, cursor: session.cursor };

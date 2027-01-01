@@ -4,7 +4,7 @@
 import { type Color, parseColor, styleText, type TerminalColorMode, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Lang } from "../i18n.ts";
 import { center, keyHelp, type Paint, pad } from "../ui.ts";
-import { canDeclare, kanji, notation, RANKS } from "./game.ts";
+import { canDeclare, declines, kanji, notation, RANKS } from "./game.ts";
 import {
   baseType,
   BISHOP,
@@ -22,7 +22,6 @@ import {
   PAWN,
   pieceOf,
   PROMOTED,
-  promotes,
   ROOK,
   SENTE,
   type Side,
@@ -191,13 +190,13 @@ function help({ session, theme, text, width, music }: View): string[] {
     ["u", text.help.back],
     ["t", text.help.hint],
     ["f", text.help.turn],
-    ["k", text.help.glyphs],
+    ["k", text.help.letters],
     ["x", text.help.resign],
     ["q", text.help.quit],
   ];
   const own = keys(handOf(state, state.position.side).map(({ type }) => dropKey(type)).join(""));
   const now: [string, string][] = state.result
-    ? [["←→", text.help.step], ["↑↓", text.help.ends], ["enter", text.again], ["f", text.help.turn], ["k", text.help.glyphs], ["q", text.quit]]
+    ? [["←→", text.help.step], ["↑↓", text.help.ends], ["enter", text.again], ["f", text.help.turn], ["k", text.help.letters], ["q", text.quit]]
     : asked(session)
       ? [["esc", text.help.letGo]]
       : heldOf(session)
@@ -211,8 +210,8 @@ function help({ session, theme, text, width, music }: View): string[] {
 }
 
 function sideName({ session, text }: View, side: Side): string {
-  const { level, you } = session.playing;
-  if (level === 0) return side === SENTE ? text.black : text.white;
+  const { level, you, handicap } = session.playing;
+  if (level === 0) return text.players(handicap === "even")[side]!;
   return side === you ? text.you : text.computer(level);
 }
 
@@ -309,9 +308,9 @@ function status(view: View): string {
   const alarm = state.check ? `${theme.bold(theme.fg("error", text.check))}  ` : "";
   if (computerToMove(session)) return `${alarm}${spin} ${theme.fg("muted", text.thinking)}`;
   if (view.hinting) return `${alarm}${spin} ${theme.fg("muted", text.hinting)}`;
-  if (session.hint !== undefined) return `${alarm}${theme.fg("success", text.hint)} ${theme.bold(theme.fg("text", describe(view, session.hint)))}`;
-  const who = session.playing.level === 0 ? text.toMove(sideName(view, state.position.side)) : text.yourMove;
   const declare = canDeclare(state) ? `  ${theme.fg("accent", "w")} ${theme.fg("success", text.declare)}` : "";
+  if (session.hint !== undefined) return `${alarm}${theme.fg("success", text.hint)} ${theme.bold(theme.fg("text", describe(view, session.hint)))}${declare}`;
+  const who = session.playing.level === 0 ? text.toMove(sideName(view, state.position.side)) : text.yourMove;
   return `${alarm}${theme.fg("text", who)}${declare}`;
 }
 
@@ -319,9 +318,8 @@ function status(view: View): string {
 function describe({ session, lang }: View, move: Move): string {
   const { position, legal, sheet } = session.state;
   const from = moveFrom(move);
-  const declined = !promotes(move) && legal.some((other) => promotes(other) && moveFrom(other) === from && moveTo(other) === moveTo(move));
   const type = from ? typeOf(position.board[from]!) : dropped(move);
-  return notation({ played: { move, type, side: position.side, taken: position.board[moveTo(move)] !== 0, declined }, previous: sheet.at(-1), lang });
+  return notation({ played: { move, type, side: position.side, taken: position.board[moveTo(move)] !== 0, declined: declines(move, legal) }, previous: sheet.at(-1), lang });
 }
 
 function sheetLines(view: View, count: number): string[] {
@@ -511,7 +509,7 @@ function plain(view: View): Screen {
 function menu(view: View): Screen {
   const { session, theme, text, mode, width } = view;
   const { setup, row, tally } = session;
-  const values = { level: text.levels[setup.level]!, handicap: text.handicaps[setup.handicap], you: text.sides[setup.you]! };
+  const values = { level: text.levels[setup.level]!, handicap: text.handicaps[setup.handicap], you: text.sides(setup.handicap === "even")[setup.you]! };
   const label = Math.max(...Object.values(text.rows).map(visibleWidth)) + 2;
   const options = MENU.map((name, i) => {
     const chosen = i === row;

@@ -87,6 +87,10 @@ const LONGEST = 500;
 
 export const newGame = (handicap: Handicap = "even"): Game => ({ handicap, moves: [] });
 
+/** Whether a move could have promoted and does not. */
+export const declines = (move: Move, legal: readonly Move[]): boolean =>
+  !promotes(move) && legal.some((other) => promotes(other) && moveFrom(other) === moveFrom(move) && moveTo(other) === moveTo(move));
+
 /** Undefined when a move is illegal, as in a save that was edited. */
 export function replay(game: Game): State | undefined {
   const position = new Position(HANDICAPS[game.handicap]);
@@ -102,7 +106,7 @@ export function replay(game: Game): State | undefined {
       type: from ? typeOf(position.board[from]!) : dropped(move),
       side: position.side,
       taken: position.board[moveTo(move)] !== 0,
-      declined: !promotes(move) && legal.some((other) => promotes(other) && moveFrom(other) === from && moveTo(other) === moveTo(move)),
+      declined: declines(move, legal),
     });
     position.make(move);
     seen.push(look());

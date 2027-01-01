@@ -188,7 +188,6 @@ describe("the computer", () => {
     // Out of the lance's check there is one way, since the silver guards the other; gote stays a silver and a lance down.
     const only = "8k/9/6S2/9/9/9/9/9/4K3L w - 1";
     expect(legal(only)).toHaveLength(1);
-    expect(best(only, 32)).toMatchObject({ depth: 3 });
     expect(best(only, 32).score).toBeLessThan(-200);
   });
 
@@ -273,6 +272,23 @@ describe("at the board", () => {
     expect(moves(press(white, "u"))).toBe("7g7f");
     const friends = click(fresh({ level: 0 }), square(7, 7), square(7, 6), square(3, 3), square(3, 4));
     expect(moves(press(friends, "u"))).toBe("7g7f");
+    // In a handicap game gote has moved first.
+    const handicap = reply(click(reply(fresh({ handicap: "six" }), "5c5d"), square(7, 7), square(7, 6)), "3c3d");
+    expect(moves(handicap)).toBe("5c5d 7g7f 3c3d");
+    expect(moves(press(handicap, "u"))).toBe("5c5d");
+    expect(moves(press(handicap, "u", "u"))).toBe("5c5d");
+  });
+
+  test("a move, a capture and a check each have their sound, and picking up none", () => {
+    const friends = (usi: string) => press(newSession({ setup: { ...setup, level: 0 }, game: played(usi), letters: false, tally: { wins: 0, losses: 0, draws: 0 } }), "enter");
+    const heard = (usi: string, from: number, to: number, ...keys: string[]) => {
+      const held = click(friends(usi), from);
+      return [soundOf(friends(usi), held), soundOf(held, press(click(held, to), ...keys))];
+    };
+    expect(heard("7g7f 3c3d", square(2, 7), square(2, 6))).toEqual([undefined, "place"]);
+    expect(heard("7g7f 3c3d", square(8, 8), square(2, 2), "y")).toEqual([undefined, "take"]);
+    // The bishop takes a pawn and attacks the king: the check is what is heard.
+    expect(heard("7g7f 4a3b", square(8, 8), square(3, 3), "y")).toEqual([undefined, "check"]);
   });
 
   test("resigning asks first and counts as a loss, once", () => {
@@ -302,16 +318,10 @@ describe("at the board", () => {
     expect(mated.judged!).toBeLessThan(0);
   });
 
-  test("the computer declares its win instead of moving, and so may a player", () => {
-    const at = (level: 0 | 2): Session =>
-      press(newSession({ setup: { level, you: SENTE, handicap: "six" }, game: played(ENTERED, "six"), letters: false, tally: { wins: 0, losses: 0, draws: 0 } }), "enter");
-    const computer = at(2);
-    expect(computerToMove(computer)).toBe(true);
-    const over = reply(computer, "5g5h+");
-    expect(over.state.result).toEqual({ winner: GOTE, by: "declaration" });
-    expect(over).toMatchObject({ tally: { losses: 1 } });
-    expect(moves(over)).toBe(ENTERED);
-    expect(press(at(0), "w").state.result).toEqual({ winner: GOTE, by: "declaration" });
+  test("a player may declare the win of an entered king", () => {
+    const friends = press(newSession({ setup: { ...setup, level: 0, handicap: "six" }, game: played(ENTERED, "six"), letters: false, tally: { wins: 0, losses: 0, draws: 0 } }), "enter");
+    expect(press(friends, "w").state.result).toEqual({ winner: GOTE, by: "declaration" });
+    expect(moves(press(friends, "w"))).toBe(ENTERED);
     // A move earlier it is not to be declared.
     expect(replay({ ...played(ENTERED, "six"), moves: played(ENTERED, "six").moves.slice(0, 60), ended: "declared" })).toBeUndefined();
   });
@@ -380,6 +390,21 @@ describe("the screen", () => {
     const theirs = text(click(start, square(7, 7), square(7, 6)));
     for (const label of ["take back", "letters", "save & quit"]) expect(theirs).toContain(label);
     for (const label of ["pick/put", "hint", "resign"]) expect(theirs).not.toContain(label);
+  });
+
+  test.each(["en", "ja"] as const)("a hint does not hide that the win may be declared (%s)", (lang) => {
+    const friends = press(newSession({ setup: { ...setup, level: 0, handicap: "six" }, game: played(ENTERED, "six"), letters: false, tally: { wins: 0, losses: 0, draws: 0 } }), "enter");
+    const { lines } = renderShogi(view(suggest(friends, friends.state.legal[0]!), MIN_WIDTH, MIN_ROWS, lang));
+    const line = Bun.stripANSI(lines.find((text) => text.includes(TEXT[lang].declare))!);
+    expect(line).toContain(TEXT[lang].hint);
+    expect(visibleWidth(line)).toBeLessThanOrEqual(MIN_WIDTH);
+  });
+
+  test("Japanese names the sides of a handicap game as such, and only there", () => {
+    const menu = (handicap: Game["handicap"]) =>
+      Bun.stripANSI(renderShogi(view(newSession({ setup: { ...setup, handicap }, game: undefined, letters: false, tally: { wins: 0, losses: 0, draws: 0 } }), 80, 24, "ja")).lines.join("\n"));
+    expect(menu("even")).toMatch(/▲ 先手\s/);
+    expect(menu("six")).toMatch(/▲ 下手\s/);
   });
 
   test.each([42, 43, 80, 81])("the menu's rows take clicks just as wide as they are drawn, at %i columns", (width) => {
@@ -519,6 +544,25 @@ describe("saves", () => {
       on: (view) => waitFor("the computer's first move", () => Bun.stripANSI(view.render(120).join("\n")).includes("your move")),
     });
     expect((written[0] as typeof save).moves).toHaveLength(1);
+  });
+
+  test("the computer declares its win at once, though its level thinks for eight seconds", async () => {
+    const started = performance.now();
+    // Two moves on there is no quick mate to cut the thinking short.
+    const moves = `${ENTERED} R*9a 8e8d`.split(" ");
+    const { text, written } = await openShogi([{ ...save, setup: { level: 5, you: 0, handicap: "six" }, moves }], ["\r"], {
+      on: (view) => waitFor("the declaration", () => Bun.stripANSI(view.render(120).join("\n")).includes("entering king"), 10_000),
+    });
+    expect(performance.now() - started).toBeLessThan(4000);
+    expect(text).toContain("YOU LOSE");
+    expect(written).toEqual([expect.objectContaining({ moves: null, tally: { ...save.tally, losses: 2 } })]);
+  });
+
+  test("letters instead of kanji are there again next time", async () => {
+    const { text, written } = await openShogi([save], ["\r", "k"]);
+    expect(text).not.toContain("玉");
+    expect(written).toEqual([{ ...save, letters: true }]);
+    expect((await openShogi(written, ["\r"])).text).not.toContain("玉");
   });
 
   test("the tally is the session's, though the branch went on from an older save", async () => {

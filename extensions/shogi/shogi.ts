@@ -5,22 +5,23 @@ import type { Booth } from "../dj/booth.ts";
 import type { Sound } from "../dj/sounds.ts";
 import { currentLang } from "../i18n.ts";
 import { fill, FULLSCREEN } from "../ui.ts";
-import { decodeMoves, encodeMoves, type Game, HANDICAP_NAMES, replay } from "./game.ts";
-import { answer, asked, computerToMove, type Input, input, newSession, resumable, type Session, suggest, yourTurn } from "./play.ts";
+import { canDeclare, decodeMoves, encodeMoves, type Game, HANDICAP_NAMES, replay } from "./game.ts";
+import { answer, asked, computerToMove, declare, type Input, input, LEVELS, newSession, resumable, type Session, suggest, yourTurn } from "./play.ts";
 import { SENTE, USI_PATTERN } from "./position.ts";
 import { MIN_ROWS, MIN_WIDTH, renderShogi, renderTooSmall, type Screen } from "./render.ts";
 import { think } from "./search.ts";
 import { TEXT } from "./text.ts";
 
 const ENTRY = "@dayjobdoor/opi-shogi";
+const VERSION = 1;
 const FRAME_MS = 120;
 /** The computer answers a quick move after a moment, so its piece is seen to move. */
 const PAUSE_MS = 350;
 
 const Count = int({ minimum: 0 });
-const SetupSchema = obj({ level: oneOf([0, 1, 2, 3, 4, 5]), you: oneOf([0, 1]), handicap: oneOf(HANDICAP_NAMES) });
+const SetupSchema = obj({ level: oneOf(LEVELS), you: oneOf([0, 1]), handicap: oneOf(HANDICAP_NAMES) });
 const SaveSchema = obj({
-  version: lit(1),
+  version: lit(VERSION),
   setup: SetupSchema,
   /** The unfinished game, as USI moves from its handicap's start. */
   moves: nullable(arr(str({ pattern: USI_PATTERN }), { maxItems: 2000 })),
@@ -29,7 +30,7 @@ const SaveSchema = obj({
 });
 export type Save = Static<typeof SaveSchema>;
 const Save = compile(SaveSchema);
-const FRESH: Save = { version: 1, setup: { level: 2, you: SENTE, handicap: "even" }, moves: null, tally: { wins: 0, losses: 0, draws: 0 } };
+const FRESH: Save = { version: VERSION, setup: { level: 2, you: SENTE, handicap: "even" }, moves: null, tally: { wins: 0, losses: 0, draws: 0 } };
 
 export function createShogi(pi: ExtensionAPI, booth: Booth) {
   const text = TEXT[currentLang()];
@@ -84,7 +85,7 @@ function toSession(save: Save): Session {
 
 function toSave(session: Session): Save {
   const going = resumable(session);
-  return { version: 1, setup: going ? session.playing : session.setup, moves: going ? encodeMoves(session.game.moves) : null, letters: session.letters, tally: session.tally };
+  return { version: VERSION, setup: going ? session.playing : session.setup, moves: going ? encodeMoves(session.game.moves) : null, letters: session.letters, tally: session.tally };
 }
 
 class ShogiView implements Component {
@@ -192,10 +193,15 @@ class ShogiView implements Component {
     }, FRAME_MS);
     this.#tui.requestRender();
     const { state, playing } = this.#session;
-    const [thought] = await Promise.all([think({ ...state, level: hint ? 4 : playing.level, signal: abort.signal }), new Promise((resolve) => setTimeout(resolve, hint ? 0 : PAUSE_MS))]);
+    const won = !hint && canDeclare(state);
+    const [thought] = await Promise.all([
+      won ? undefined : think({ ...state, level: hint ? 4 : playing.level, signal: abort.signal }),
+      new Promise((resolve) => setTimeout(resolve, hint ? 0 : PAUSE_MS)),
+    ]);
     if (abort.signal.aborted) return;
     this.#stopThinking();
-    if (thought) this.#update(hint ? suggest(this.#session, thought.move) : answer(this.#session, thought));
+    if (won) this.#update(declare(this.#session));
+    else if (thought) this.#update(hint ? suggest(this.#session, thought.move) : answer(this.#session, thought));
   }
 
   #stopThinking(): void {
