@@ -31,7 +31,7 @@ Music needs [mpv](https://mpv.io) 0.33 or newer on the PATH pi runs with, and [y
 | `/tetris` or `/opi tetris` | Tetris |
 | `/dj` or `/opi dj` | The player |
 
-When another package already brings a `/dj` or `/tetris`, it keeps the name and opi's is `/opi dj` or `/opi tetris`. When `/dj` is taken, opi's music tools stay out too.
+When another package already brings a `/shogi`, `/tetris` or `/dj`, it keeps the name and opi's is `/opi shogi`, `/opi tetris` or `/opi dj`. When `/dj` is taken, opi's music tools stay out too.
 
 Unfinished games are saved in the pi session with `q` and offered again next time: `enter` goes on with one, `n` starts a new one in its place.
 
@@ -65,6 +65,8 @@ These keys work the music inside every game: `m` starts and pauses it, `<` `>` s
 | `w` | Declare the win, when offered |
 | `x` | Resign (asks first) |
 | arrows, after the game | Look back: left and right a move at a time, up and down to the first and last |
+| `enter`, after the game | Back to the menu |
+| `esc` | Let go of a piece or a question; otherwise as `q` |
 | `q` | Save and quit |
 
 In pi's fullscreen mode you can click instead, on the menu and the questions too. The board grows with the terminal: 94×43 for large pieces on a ruled board, 86×33 for large pieces, 76×23 for the printed-diagram board, 42×19 at the least.
@@ -87,4 +89,4 @@ English or Japanese, by your locale or `OPI_LANG=en|ja`.
 
 In a checkout: `bun install` once, then `bun run check`. To see a change in a real pi: [verify-opi](https://github.com/dayjobdoor/opi/blob/main/.agents/skills/verify-opi/SKILL.md).
 
-[MIT](https://github.com/dayjobdoor/opi/blob/main/LICENSE).
+[MIT](https://github.com/dayjobdoor/opi/blob/main/LICENSE). The default track, `extensions/dj/123.mp3`, is dayjobdoor's own work (a sampled beat).

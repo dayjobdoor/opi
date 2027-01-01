@@ -24,7 +24,8 @@ for (const dir of ["agent", "work", "mpv"]) mkdirSync(join(home, dir));
 writeFileSync(join(home, "agent/settings.json"), JSON.stringify({ quietStartup: true }));
 // The music plays into nothing: a check should not make noise.
 writeFileSync(join(home, "mpv/mpv.conf"), "ao=null\n");
-const extra = flags.extra ? ` -e ${resolve(flags.extra)}` : "";
+// Quoted for the shell inside vhs's own double quotes: a checkout may lie in a folder with a space in its name.
+const extra = flags.extra ? ` -e '${resolve(flags.extra)}'` : "";
 const tape = [
   "Output screens.txt",
   "Set Shell bash",
@@ -32,7 +33,7 @@ const tape = [
   "Set Padding 10",
   `Set Width ${Math.ceil(Number(flags.cols) * 9.3) + 25}`,
   `Set Height ${Math.ceil(Number(flags.rows) * 17) + 20}`,
-  `Type "cd ${join(home, "work")}; clear; pi -e ${repo}${extra}"`,
+  `Type "cd '${join(home, "work")}'; clear; pi -e '${repo}'${extra}"`,
   "Enter",
   // pi drops what is typed before its extensions are up; its footer names the folder once it is ready.
   "Wait+Screen@120s /~\\/work/",
