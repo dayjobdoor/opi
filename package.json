@@ -1,6 +1,6 @@
 {
   "name": "@dayjobdoor/opi",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "An arcade for pi with a DJ in it: shogi against a real opponent, Tetris, and music that follows the game",
   "keywords": ["pi-package", "shogi", "tetris", "music", "game"],
   "license": "MIT",
