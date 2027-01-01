@@ -3,7 +3,7 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { t } from "../i18n.ts";
 import type { Paint } from "../ui.ts";
-import { Mpv, type NowPlaying } from "./mpv.ts";
+import { Metadata, Mpv, type NowPlaying } from "./mpv.ts";
 import { type Sound, Speaker } from "./sounds.ts";
 
 /** What a game wants of the music now. `tempo` 1 is as recorded; `hush` turns it down, as when the game is paused. */
@@ -124,8 +124,8 @@ export class Booth {
         this.#metered = true;
         await this.#mpv.command("af", "add", METER);
       }
-      const data = (await this.#mpv.command("get_property", "af-metadata/opi")) as Record<string, string> | null;
-      const db = Number(data?.["lavfi.astats.Overall.RMS_level"]);
+      const data = Metadata.validate(await this.#mpv.command("get_property", "af-metadata/opi"));
+      const db = data.ok ? Number(data.value["lavfi.astats.Overall.RMS_level"]) : Number.NaN;
       // Music as mastered lives between about -40 and -8 dB.
       return Number.isFinite(db) ? Math.min(1, Math.max(0, (db + 40) / 32)) : 0;
     } catch {

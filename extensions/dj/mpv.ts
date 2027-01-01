@@ -26,7 +26,7 @@ export type QueueEntry = Static<typeof PlaylistSchema>[number];
 const Playlist = compile(PlaylistSchema);
 /** An entry as shown: a station's address or a remote playlist wrote these words. mpv plays by position, never by this name. */
 const cleanEntry = (entry: QueueEntry): QueueEntry => ({ ...entry, filename: plain(entry.filename), ...(entry.title !== undefined && { title: plain(entry.title) }) });
-const Metadata = compile(map(str()));
+export const Metadata = compile(map(str()));
 
 interface Pending<T> {
   resolve: (value: T) => void;

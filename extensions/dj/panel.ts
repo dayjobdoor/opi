@@ -2,11 +2,12 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, parseKey, type TUI, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { t } from "../i18n.ts";
 import { keyHelp, type Paint } from "../ui.ts";
+import type { BoothKey } from "./booth.ts";
 import type { NowPlaying, QueueEntry } from "./mpv.ts";
 import { describeEntry } from "./sources.ts";
 
 export const SEEK_SECONDS = 10;
-export type PanelAction = "toggle" | "next" | "previous" | "louder" | "quieter" | "back" | "forward";
+export type PanelAction = BoothKey | "back" | "forward";
 export type Notice = { kind: "info" | "error"; text: string };
 
 export interface PanelView {
